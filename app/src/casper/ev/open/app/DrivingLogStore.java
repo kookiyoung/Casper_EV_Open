@@ -6,10 +6,14 @@ import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationManager;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -18,7 +22,10 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
+import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -152,6 +159,28 @@ final class DrivingLogStore {
         double maxAccelG;
         double maxDecelG;
         long fileBytes;
+    }
+
+    static final class PeakEvent {
+        float timeSec;
+        float longg;
+        int speedKmh;
+        boolean isAccel;
+        boolean overThreshold;
+    }
+
+    static final class TelemetrySeries {
+        int totalRows;
+        int count;
+        float totalSec;
+        float[] relSec = new float[0];
+        float[] spd = new float[0];
+        float[] pedal = new float[0];
+        float[] brake = new float[0];
+        float[] longg = new float[0];
+        float maxBrake = 10.0f;
+        float maxAbsG = 0.5f;
+        final List<PeakEvent> peaks = new ArrayList<PeakEvent>();
     }
 
     static File logDir(Context ctx) {
@@ -370,43 +399,402 @@ final class DrivingLogStore {
         return ts;
     }
 
-    static String resolveLastKnownLocation(Context ctx) {
+    static TelemetrySeries readTelemetrySeries(Context ctx, String filename, double gThreshold) {
+        TelemetrySeries out = new TelemetrySeries();
+        if (filename == null || filename.length() == 0) {
+            return out;
+        }
+        File f = new File(logDir(ctx), filename);
+        if (!f.isFile()) {
+            return out;
+        }
+        List<Long> tsList = new ArrayList<Long>();
+        List<Integer> spdList = new ArrayList<Integer>();
+        List<Float> pedList = new ArrayList<Float>();
+        List<Float> brkList = new ArrayList<Float>();
+        List<Float> lgList = new ArrayList<Float>();
+        BufferedReader br = null;
         try {
-            LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
-            if (lm == null) return "";
-            Location best = null;
-            for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+            br = new BufferedReader(new InputStreamReader(new GZIPInputStream(new FileInputStream(f)), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.length() == 0 || line.startsWith("ts,")) continue;
+                String[] parts = line.split(",");
+                if (parts.length < 5) continue;
                 try {
-                    Location l = lm.getLastKnownLocation(p);
-                    if (l != null && (best == null || l.getTime() > best.getTime())) {
-                        best = l;
-                    }
+                    long ts = Long.parseLong(parts[0]);
+                    int spd = Integer.parseInt(parts[1]);
+                    float ped = Float.parseFloat(parts[2]);
+                    float brk = Float.parseFloat(parts[3]);
+                    float lg = Float.parseFloat(parts[4]);
+                    tsList.add(ts);
+                    spdList.add(spd);
+                    pedList.add(ped);
+                    brkList.add(brk);
+                    lgList.add(lg);
                 } catch (Throwable ignored) {
                 }
             }
-            if (best == null) return "";
-            try {
-                if (Geocoder.isPresent()) {
-                    Geocoder geo = new Geocoder(ctx, Locale.KOREA);
-                    List<Address> list = geo.getFromLocation(best.getLatitude(), best.getLongitude(), 1);
-                    if (list != null && !list.isEmpty()) {
-                        Address a = list.get(0);
-                        StringBuilder sb = new StringBuilder();
-                        if (a.getLocality() != null) sb.append(a.getLocality());
-                        if (a.getSubLocality() != null) {
-                            if (sb.length() > 0) sb.append(' ');
-                            sb.append(a.getSubLocality());
-                        }
-                        if (a.getThoroughfare() != null) {
-                            if (sb.length() > 0) sb.append(' ');
-                            sb.append(a.getThoroughfare());
-                        }
-                        if (sb.length() > 0) return sb.toString();
+        } catch (Throwable ignored) {
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) {}
+            }
+        }
+        int n = tsList.size();
+        out.totalRows = n;
+        if (n < 2) {
+            return out;
+        }
+
+        long baseTs = tsList.get(0);
+        // Peak-preserving downsampling to max 2400 points
+        int maxPts = 2400;
+        int stride = (n <= maxPts) ? 1 : ((n + maxPts - 1) / maxPts);
+        List<Integer> picked = new ArrayList<Integer>(Math.min(n, maxPts));
+        if (stride == 1) {
+            for (int i = 0; i < n; i++) picked.add(i);
+        } else {
+            for (int i = 0; i < n; i += stride) {
+                int end = Math.min(n, i + stride);
+                int bestIdx = i;
+                float bestAbs = Math.abs(lgList.get(i));
+                for (int j = i + 1; j < end; j++) {
+                    float a = Math.abs(lgList.get(j));
+                    if (a > bestAbs) {
+                        bestAbs = a;
+                        bestIdx = j;
                     }
                 }
+                picked.add(bestIdx);
+            }
+            if (picked.get(picked.size() - 1) != n - 1) {
+                picked.add(n - 1);
+            }
+        }
+
+        int m = picked.size();
+        out.count = m;
+        out.relSec = new float[m];
+        out.spd = new float[m];
+        out.pedal = new float[m];
+        out.brake = new float[m];
+        out.longg = new float[m];
+        float maxBrk = 10.0f;
+        float maxG = Math.max(0.45f, (float) gThreshold + 0.10f);
+        for (int i = 0; i < m; i++) {
+            int idx = picked.get(i);
+            float sec = Math.max(0.0f, (tsList.get(idx) - baseTs) / 1000.0f);
+            out.relSec[i] = sec;
+            out.spd[i] = spdList.get(idx);
+            out.pedal[i] = Math.max(0.0f, Math.min(100.0f, pedList.get(idx)));
+            float b = Math.max(0.0f, brkList.get(idx));
+            out.brake[i] = b;
+            if (b > maxBrk) maxBrk = b;
+            float g = lgList.get(idx);
+            out.longg[i] = g;
+            if (Math.abs(g) > maxG) maxG = Math.abs(g);
+        }
+        out.totalSec = Math.max(1.0f, out.relSec[m - 1]);
+        out.maxBrake = maxBrk;
+        out.maxAbsG = maxG;
+
+        // Detect meaningful accel/decel peaks on full resolution with 3.0s cooldown
+        double thr = Math.max(0.15, gThreshold);
+        long lastAccelPeakTs = -10000L;
+        long lastDecelPeakTs = -10000L;
+        int bestAccelIdx = -1;
+        float bestAccelG = 0.20f;
+        int bestDecelIdx = -1;
+        float bestDecelG = -0.20f;
+        for (int i = 1; i < n - 1; i++) {
+            float g = lgList.get(i);
+            float prev = lgList.get(i - 1);
+            float next = lgList.get(i + 1);
+            long t = tsList.get(i);
+            if (g > bestAccelG) {
+                bestAccelG = g;
+                bestAccelIdx = i;
+            }
+            if (g < bestDecelG) {
+                bestDecelG = g;
+                bestDecelIdx = i;
+            }
+            if (g >= thr && g >= prev && g >= next && (t - lastAccelPeakTs) >= 3000L) {
+                PeakEvent pe = new PeakEvent();
+                pe.timeSec = (t - baseTs) / 1000.0f;
+                pe.longg = g;
+                pe.speedKmh = spdList.get(i);
+                pe.isAccel = true;
+                pe.overThreshold = true;
+                out.peaks.add(pe);
+                lastAccelPeakTs = t;
+            } else if (g <= -thr && g <= prev && g <= next && (t - lastDecelPeakTs) >= 3000L) {
+                PeakEvent pe = new PeakEvent();
+                pe.timeSec = (t - baseTs) / 1000.0f;
+                pe.longg = g;
+                pe.speedKmh = spdList.get(i);
+                pe.isAccel = false;
+                pe.overThreshold = true;
+                out.peaks.add(pe);
+                lastDecelPeakTs = t;
+            }
+        }
+        // If no sample exceeded threshold, still highlight top notable accel/decel peaks (>= 0.20G)
+        if (out.peaks.isEmpty()) {
+            if (bestAccelIdx >= 0) {
+                PeakEvent pe = new PeakEvent();
+                pe.timeSec = (tsList.get(bestAccelIdx) - baseTs) / 1000.0f;
+                pe.longg = bestAccelG;
+                pe.speedKmh = spdList.get(bestAccelIdx);
+                pe.isAccel = true;
+                pe.overThreshold = false;
+                out.peaks.add(pe);
+            }
+            if (bestDecelIdx >= 0) {
+                PeakEvent pe = new PeakEvent();
+                pe.timeSec = (tsList.get(bestDecelIdx) - baseTs) / 1000.0f;
+                pe.longg = bestDecelG;
+                pe.speedKmh = spdList.get(bestDecelIdx);
+                pe.isAccel = false;
+                pe.overThreshold = false;
+                out.peaks.add(pe);
+            }
+        }
+        Collections.sort(out.peaks, new Comparator<PeakEvent>() {
+            @Override
+            public int compare(PeakEvent a, PeakEvent b) {
+                return Float.compare(a.timeSec, b.timeSec);
+            }
+        });
+        return out;
+    }
+
+    private static final Pattern COORD_PATTERN = Pattern.compile("^\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)\\s*$");
+    private static final String GEO_CACHE_NAME = "geo_cache.json";
+
+    static boolean isCoordString(String s) {
+        return s != null && COORD_PATTERN.matcher(s).matches();
+    }
+
+    private static String formatKoreanAddress(String city, String borough, String county, String town, String village, String suburb, String quarter, String neighbourhood) {
+        String region = "";
+        if (borough != null && borough.length() > 0) {
+            region = borough;
+        } else if (city != null && city.length() > 0) {
+            region = city;
+        } else if (county != null && county.length() > 0) {
+            region = county;
+        }
+        String[] candidates = {quarter, suburb, village, town, neighbourhood};
+        String emd = "";
+        for (String c : candidates) {
+            if (c != null && c.length() > 0 && (c.endsWith("동") || c.endsWith("읍") || c.endsWith("면") || c.endsWith("리"))) {
+                emd = c;
+                break;
+            }
+        }
+        if (emd.length() == 0) {
+            for (String c : candidates) {
+                if (c != null && c.length() > 0 && !c.equals(region)) {
+                    emd = c;
+                    break;
+                }
+            }
+        }
+        if (region.length() > 0 && emd.length() > 0 && !region.equals(emd)) {
+            return region + " " + emd;
+        }
+        return emd.length() > 0 ? emd : region;
+    }
+
+    private static String lookupGeoCache(Context ctx, String key) {
+        File f = new File(logDir(ctx), GEO_CACHE_NAME);
+        if (!f.isFile()) return null;
+        try {
+            byte[] buf = new byte[(int) Math.min(f.length(), 256 * 1024)];
+            FileInputStream fis = new FileInputStream(f);
+            int n = fis.read(buf);
+            fis.close();
+            if (n <= 0) return null;
+            JSONObject obj = new JSONObject(new String(buf, 0, n, "UTF-8"));
+            String val = obj.optString(key, "");
+            return val.length() > 0 ? val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void saveGeoCache(Context ctx, String key, String addr) {
+        if (addr == null || addr.length() == 0) return;
+        synchronized (LOCK) {
+            File f = new File(logDir(ctx), GEO_CACHE_NAME);
+            JSONObject obj = new JSONObject();
+            if (f.isFile()) {
+                try {
+                    byte[] buf = new byte[(int) Math.min(f.length(), 256 * 1024)];
+                    FileInputStream fis = new FileInputStream(f);
+                    int n = fis.read(buf);
+                    fis.close();
+                    if (n > 0) obj = new JSONObject(new String(buf, 0, n, "UTF-8"));
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                obj.put(key, addr);
+                FileOutputStream fos = new FileOutputStream(f);
+                fos.write(obj.toString().getBytes("UTF-8"));
+                fos.close();
             } catch (Throwable ignored) {
             }
-            return String.format(Locale.US, "%.4f,%.4f", best.getLatitude(), best.getLongitude());
+        }
+    }
+
+    static String reverseGeocode(Context ctx, double lat, double lon) {
+        String gridKey = String.format(Locale.US, "%.3f,%.3f", Double.valueOf(lat), Double.valueOf(lon));
+        String cached = lookupGeoCache(ctx, gridKey);
+        if (cached != null) return cached;
+
+        // 1) Try platform Geocoder if present
+        try {
+            if (Geocoder.isPresent()) {
+                Geocoder geo = new Geocoder(ctx, Locale.KOREA);
+                List<Address> list = geo.getFromLocation(lat, lon, 1);
+                if (list != null && !list.isEmpty()) {
+                    Address a = list.get(0);
+                    String res = formatKoreanAddress(a.getLocality(), a.getSubLocality(), a.getSubAdminArea(), null, null, a.getThoroughfare(), null, null);
+                    if (res.length() > 0) {
+                        saveGeoCache(ctx, gridKey, res);
+                        return res;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 2) Try Nominatim via vehicle network (TLS 1.2)
+        HttpURLConnection conn = null;
+        try {
+            String url = String.format(Locale.US,
+                    "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.5f&lon=%.5f&accept-language=ko&addressdetails=1",
+                    Double.valueOf(lat), Double.valueOf(lon));
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            if (conn instanceof HttpsURLConnection) {
+                ((HttpsURLConnection) conn).setSSLSocketFactory(C0064q.a());
+            }
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("User-Agent", "CasperEVOpen/1.0");
+            if (conn.getResponseCode() == 200) {
+                InputStream is = conn.getInputStream();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[2048];
+                int r;
+                while ((r = is.read(buf)) != -1) baos.write(buf, 0, r);
+                is.close();
+                JSONObject root = new JSONObject(baos.toString("UTF-8"));
+                JSONObject addr = root.optJSONObject("address");
+                if (addr != null) {
+                    String formatted = formatKoreanAddress(
+                            addr.optString("city", ""),
+                            addr.optString("borough", ""),
+                            addr.optString("county", ""),
+                            addr.optString("town", ""),
+                            addr.optString("village", ""),
+                            addr.optString("suburb", ""),
+                            addr.optString("quarter", ""),
+                            addr.optString("neighbourhood", ""));
+                    if (formatted.length() > 0) {
+                        saveGeoCache(ctx, gridKey, formatted);
+                        return formatted;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
+        return "";
+    }
+
+    private static String getTmuLocTitle() {
+        try {
+            String v3 = VehicleActivity.v2(3);
+            if (v3 != null && v3.length() > 0) {
+                String t = VehicleActivity.t1(v3, "res_weather_info_from_cds_to_tmu", "currentLocTitle");
+                if (t != null && t.trim().length() > 0) {
+                    return t.trim();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    static void resolveSessionCoordsAsync(final Context ctx, final SessionRecord rec, final Runnable onUpdated) {
+        if (ctx == null || rec == null) return;
+        final boolean needStart = isCoordString(rec.startLoc);
+        final boolean needEnd = isCoordString(rec.endLoc);
+        if (!needStart && !needEnd) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean changed = false;
+                if (needStart) {
+                    Matcher m = COORD_PATTERN.matcher(rec.startLoc);
+                    if (m.matches()) {
+                        String addr = reverseGeocode(ctx, Double.parseDouble(m.group(1)), Double.parseDouble(m.group(2)));
+                        if (addr.length() > 0) {
+                            rec.startLoc = addr;
+                            changed = true;
+                        }
+                    }
+                }
+                if (needEnd) {
+                    Matcher m = COORD_PATTERN.matcher(rec.endLoc);
+                    if (m.matches()) {
+                        String addr = reverseGeocode(ctx, Double.parseDouble(m.group(1)), Double.parseDouble(m.group(2)));
+                        if (addr.length() > 0) {
+                            rec.endLoc = addr;
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed) {
+                    saveSession(ctx, rec);
+                    if (onUpdated != null) {
+                        onUpdated.run();
+                    }
+                }
+            }
+        }, "evl-geocoder").start();
+    }
+
+    static String resolveLastKnownLocation(Context ctx) {
+        try {
+            LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+            Location best = null;
+            if (lm != null) {
+                for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+                    try {
+                        Location l = lm.getLastKnownLocation(p);
+                        if (l != null && (best == null || l.getTime() > best.getTime())) {
+                            best = l;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (best != null) {
+                String addr = reverseGeocode(ctx, best.getLatitude(), best.getLongitude());
+                if (addr.length() > 0) return addr;
+                String tmu = getTmuLocTitle();
+                if (tmu.length() > 0) return tmu;
+                return String.format(Locale.US, "%.4f,%.4f", best.getLatitude(), best.getLongitude());
+            }
+            return getTmuLocTitle();
         } catch (Throwable ignored) {
             return "";
         }

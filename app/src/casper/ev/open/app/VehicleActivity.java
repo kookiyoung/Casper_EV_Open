@@ -7719,6 +7719,20 @@ public class VehicleActivity extends Activity {
             TextView tvTitle = m2(15.0f, "charge".equals(rec.type) ? l7 : f7, true);
             tvTitle.setText(rec.titleText());
             infoCol.addView(tvTitle);
+            if (DrivingLogStore.isCoordString(rec.startLoc) || DrivingLogStore.isCoordString(rec.endLoc)) {
+                final TextView titleRef = tvTitle;
+                DrivingLogStore.resolveSessionCoordsAsync(this, rec, new Runnable() {
+                    @Override
+                    public void run() {
+                        VehicleActivity.this.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                titleRef.setText(rec.titleText());
+                            }
+                        });
+                    }
+                });
+            }
 
             TextView tvSub = m2(12.0f, g7, false);
             long mins = Math.max(1L, rec.durationSec / 60L);
@@ -7787,53 +7801,294 @@ public class VehicleActivity extends Activity {
     }
 
     void showDrivingLogDetail(final DrivingLogStore.SessionRecord rec) {
-        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA);
-        StringBuilder sb = new StringBuilder();
-        sb.append("시작: ").append(fmt.format(new Date(rec.startMs))).append('\n');
-        sb.append("종료: ").append(fmt.format(new Date(rec.endMs > 0 ? rec.endMs : rec.startMs))).append('\n');
-        if (rec.startLoc != null && rec.startLoc.length() > 0) {
-            sb.append("출발 위치: ").append(rec.startLoc).append('\n');
+        final android.app.Dialog dlg = new android.app.Dialog(this);
+        dlg.requestWindowFeature(1);
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
         }
-        if (rec.endLoc != null && rec.endLoc.length() > 0) {
-            sb.append("도착 위치: ").append(rec.endLoc).append('\n');
-        }
-        sb.append("소요 시간: ").append(Math.max(1L, rec.durationSec / 60L)).append("분 (")
-          .append(rec.durationSec % 60L).append("초)\n");
-        if ("charge".equals(rec.type)) {
-            sb.append("충전 방식: ").append(rec.chargeMode).append('\n');
-            sb.append("SOC 변화: ").append(rec.startSoc).append("% → ").append(rec.endSoc).append("%\n");
-            sb.append(String.format(Locale.US, "충전 전력량: +%.2f kWh\n", Double.valueOf(rec.addedKwh)));
-            sb.append(String.format(Locale.US, "최고 출력: %.1f kW\n", Double.valueOf(rec.maxPowerKw)));
-        } else {
-            double eff = rec.efficiencyKmKwh();
-            sb.append(String.format(Locale.US, "주행 거리: %.2f km\n", Double.valueOf(rec.distanceKm)));
-            sb.append(String.format(Locale.US, "전비: %s\n", eff > 0.01 ? String.format(Locale.US, "%.2f km/kWh", Double.valueOf(eff)) : "—"));
-            sb.append(String.format(Locale.US, "소비 / 회생: %.2f kWh / %.2f kWh\n",
-                    Double.valueOf(rec.usedKwh), Double.valueOf(rec.regenKwh)));
-            sb.append("SOC 변화: ").append(rec.startSoc).append("% → ").append(rec.endSoc).append("%\n");
-            sb.append("최고 속도: ").append(rec.maxSpeedKmh).append(" km/h\n");
-            sb.append(String.format(Locale.US, "최대 가속 / 감속 G: +%.2fG / -%.2fG\n",
-                    Double.valueOf(rec.maxAccelG), Double.valueOf(rec.maxDecelG)));
-            DrivingLogStore.TelemetryStats ts = DrivingLogStore.readTelemetryStats(this, rec.telemetryFile);
-            if (ts.rows > 0) {
-                sb.append(String.format(Locale.US,
-                        "\n[블랙박스 텔레메트리]\n샘플: %d행 (%.1f KB, GZIP)\n최대 가속페달: %.0f%% · 최대 브레이크: %.1f bar",
-                        Integer.valueOf(ts.rows), Double.valueOf(ts.fileBytes / 1024.0),
-                        Double.valueOf(ts.maxPedal), Double.valueOf(ts.maxBrake)));
+
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int dlgW = (int) (dm.widthPixels * 0.94f);
+        int dlgH = (int) (dm.heightPixels * 0.88f);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(0);
+        root.setPadding(n0(14.0f), n0(12.0f), n0(14.0f), n0(12.0f));
+        root.setBackgroundDrawable(J1(e7, i7, 16));
+
+        // --- Left Pane: Text Summary + Peak Event Jump List + Actions ---
+        LinearLayout leftPane = new LinearLayout(this);
+        leftPane.setOrientation(1);
+        leftPane.setPadding(n0(12.0f), n0(10.0f), n0(12.0f), n0(10.0f));
+        leftPane.setBackgroundDrawable(J1(j7, i7, 12));
+
+        final TextView tvTitle = m2(15.5f, f7, true);
+        tvTitle.setSingleLine(false);
+        tvTitle.setMaxLines(2);
+        tvTitle.setText(rec.titleText());
+        leftPane.addView(tvTitle);
+
+        ScrollView textScroll = new ScrollView(this);
+        LinearLayout leftContent = new LinearLayout(this);
+        leftContent.setOrientation(1);
+
+        final TextView tvBody = m2(12.5f, g7, false);
+        tvBody.setSingleLine(false);
+        tvBody.setMaxLines(30);
+        tvBody.setLineSpacing(0.0f, 1.25f);
+        leftContent.addView(tvBody, new LinearLayout.LayoutParams(-1, -2));
+
+        final LinearLayout peaksBox = new LinearLayout(this);
+        peaksBox.setOrientation(1);
+        LinearLayout.LayoutParams lpPeaksBox = new LinearLayout.LayoutParams(-1, -2);
+        lpPeaksBox.topMargin = n0(10.0f);
+        leftContent.addView(peaksBox, lpPeaksBox);
+
+        textScroll.addView(leftContent);
+        LinearLayout.LayoutParams lpScroll = new LinearLayout.LayoutParams(-1, 0, 1.0f);
+        lpScroll.topMargin = n0(8.0f);
+        leftPane.addView(textScroll, lpScroll);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(0);
+        LinearLayout.LayoutParams lpBtnRow = new LinearLayout.LayoutParams(-1, -2);
+        lpBtnRow.topMargin = n0(8.0f);
+
+        Button btnDel = new Button(this);
+        btnDel.setText("이 기록 삭제");
+        btnDel.setTextSize(1, 12.0f);
+        btnDel.setAllCaps(false);
+        btnDel.setTextColor(n7);
+        btnDel.setBackgroundDrawable(J1(d7, i7, 8));
+        btnDel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                DrivingLogStore.deleteSession(VehicleActivity.this, rec.id);
+                VehicleActivity.this.refreshDrivingLogUi();
+                dlg.dismiss();
             }
+        });
+        btnRow.addView(btnDel, new LinearLayout.LayoutParams(0, n0(36.0f), 1.0f));
+
+        Button btnClose = new Button(this);
+        btnClose.setText("닫기");
+        btnClose.setTextSize(1, 12.5f);
+        btnClose.setAllCaps(false);
+        btnClose.setTextColor(f7);
+        btnClose.setBackgroundDrawable(J1(m7, m7, 8));
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        LinearLayout.LayoutParams lpClose = new LinearLayout.LayoutParams(0, n0(36.0f), 1.0f);
+        lpClose.leftMargin = n0(8.0f);
+        btnRow.addView(btnClose, lpClose);
+        leftPane.addView(btnRow, lpBtnRow);
+
+        root.addView(leftPane, new LinearLayout.LayoutParams(0, -1, 0.34f));
+
+        // --- Right Pane: Synchronized 3-Pane Telemetry Graph ---
+        LinearLayout rightPane = new LinearLayout(this);
+        rightPane.setOrientation(1);
+        rightPane.setPadding(n0(12.0f), n0(10.0f), n0(12.0f), n0(10.0f));
+        rightPane.setBackgroundDrawable(J1(j7, i7, 12));
+        LinearLayout.LayoutParams lpRight = new LinearLayout.LayoutParams(0, -1, 0.66f);
+        lpRight.leftMargin = n0(10.0f);
+
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setOrientation(0);
+        toolbar.setGravity(16);
+
+        final TextView tvRange = m2(12.5f, f7, true);
+        tvRange.setText("블랙박스 텔레메트리");
+        toolbar.addView(tvRange, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+        final TelemetryTimelineView graphView = new TelemetryTimelineView(this);
+
+        Button btnReset = new Button(this);
+        btnReset.setText("전체");
+        btnReset.setTextSize(1, 11.5f);
+        btnReset.setAllCaps(false);
+        btnReset.setTextColor(f7);
+        btnReset.setBackgroundDrawable(J1(d7, i7, 7));
+        btnReset.setPadding(n0(10.0f), 0, n0(10.0f), 0);
+        btnReset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                graphView.resetZoom();
+            }
+        });
+        toolbar.addView(btnReset, new LinearLayout.LayoutParams(-2, n0(30.0f)));
+
+        Button btnOut = new Button(this);
+        btnOut.setText("－");
+        btnOut.setTextSize(1, 13.0f);
+        btnOut.setTextColor(f7);
+        btnOut.setBackgroundDrawable(J1(d7, i7, 7));
+        btnOut.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                graphView.zoomBy(0.65f);
+            }
+        });
+        LinearLayout.LayoutParams lpZoomBtn = new LinearLayout.LayoutParams(n0(36.0f), n0(30.0f));
+        lpZoomBtn.leftMargin = n0(6.0f);
+        toolbar.addView(btnOut, lpZoomBtn);
+
+        Button btnIn = new Button(this);
+        btnIn.setText("＋");
+        btnIn.setTextSize(1, 13.0f);
+        btnIn.setTextColor(f7);
+        btnIn.setBackgroundDrawable(J1(d7, i7, 7));
+        btnIn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                graphView.zoomBy(1.55f);
+            }
+        });
+        toolbar.addView(btnIn, lpZoomBtn);
+        rightPane.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView tvCursor = m2(11.5f, h7, false);
+        tvCursor.setText("그래프 터치: 시점 수치 확인  ·  드래그: 이동  ·  두 손가락 / [＋][－]: 확대·축소");
+        LinearLayout.LayoutParams lpCursor = new LinearLayout.LayoutParams(-1, -2);
+        lpCursor.topMargin = n0(4.0f);
+        lpCursor.bottomMargin = n0(6.0f);
+        rightPane.addView(tvCursor, lpCursor);
+
+        rightPane.addView(graphView, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+        root.addView(rightPane, lpRight);
+
+        // Build text summary helper
+        final double thr = DrivingLogService.getGAlarmThreshold(this);
+        final Runnable updateSummary = new Runnable() {
+            @Override
+            public void run() {
+                SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA);
+                StringBuilder sb = new StringBuilder();
+                sb.append("시작: ").append(fmt.format(new Date(rec.startMs))).append('\n');
+                sb.append("종료: ").append(fmt.format(new Date(rec.endMs > 0 ? rec.endMs : rec.startMs))).append('\n');
+                if (rec.startLoc != null && rec.startLoc.length() > 0) {
+                    sb.append("출발: ").append(rec.startLoc).append('\n');
+                }
+                if (rec.endLoc != null && rec.endLoc.length() > 0) {
+                    sb.append("도착: ").append(rec.endLoc).append('\n');
+                }
+                sb.append("소요: ").append(Math.max(0L, rec.durationSec / 60L)).append("분 ")
+                  .append(rec.durationSec % 60L).append("초\n");
+                if ("charge".equals(rec.type)) {
+                    sb.append("방식: ").append(rec.chargeMode).append('\n');
+                    sb.append("SOC: ").append(rec.startSoc).append("% → ").append(rec.endSoc).append("%\n");
+                    sb.append(String.format(Locale.US, "충전량: +%.2f kWh\n", Double.valueOf(rec.addedKwh)));
+                    sb.append(String.format(Locale.US, "최고 출력: %.1f kW", Double.valueOf(rec.maxPowerKw)));
+                } else {
+                    double eff = rec.efficiencyKmKwh();
+                    sb.append(String.format(Locale.US, "거리: %.2f km\n", Double.valueOf(rec.distanceKm)));
+                    sb.append(String.format(Locale.US, "전비: %s\n", eff > 0.01 ? String.format(Locale.US, "%.2f km/kWh", Double.valueOf(eff)) : "—"));
+                    sb.append(String.format(Locale.US, "소비 / 회생: %.2f / %.2f kWh\n",
+                            Double.valueOf(rec.usedKwh), Double.valueOf(rec.regenKwh)));
+                    sb.append("SOC: ").append(rec.startSoc).append("% → ").append(rec.endSoc).append("%\n");
+                    sb.append("최고 속도: ").append(rec.maxSpeedKmh).append(" km/h\n");
+                    sb.append(String.format(Locale.US, "최대 가감속: +%.2fG / -%.2fG",
+                            Double.valueOf(rec.maxAccelG), Double.valueOf(rec.maxDecelG)));
+                }
+                tvTitle.setText(rec.titleText());
+                tvBody.setText(sb.toString());
+            }
+        };
+        updateSummary.run();
+
+        // Resolve coordinates if any legacy record still has raw lat,lon
+        if (DrivingLogStore.isCoordString(rec.startLoc) || DrivingLogStore.isCoordString(rec.endLoc)) {
+            DrivingLogStore.resolveSessionCoordsAsync(this, rec, new Runnable() {
+                @Override
+                public void run() {
+                    VehicleActivity.this.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            updateSummary.run();
+                            VehicleActivity.this.refreshDrivingLogUi();
+                        }
+                    });
+                }
+            });
         }
-        new AlertDialog.Builder(this)
-                .setTitle(rec.titleText())
-                .setMessage(sb.toString())
-                .setPositiveButton("닫기", null)
-                .setNeutralButton("이 기록 삭제", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        DrivingLogStore.deleteSession(VehicleActivity.this, rec.id);
-                        VehicleActivity.this.refreshDrivingLogUi();
-                    }
-                })
-                .show();
+
+        // Load telemetry series on background thread
+        if (!"charge".equals(rec.type) && rec.telemetryFile != null && rec.telemetryFile.length() > 0) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final DrivingLogStore.TelemetrySeries series =
+                            DrivingLogStore.readTelemetrySeries(VehicleActivity.this, rec.telemetryFile, thr);
+                    VehicleActivity.this.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            graphView.setData(series, (float) thr, new TelemetryTimelineView.OnViewStateListener() {
+                                @Override
+                                public void onViewChanged(float startSec, float endSec, float zoom) {
+                                    tvRange.setText(String.format(Locale.US, "시간축 %s ~ %s (%.1fx · %d샘플)",
+                                            TelemetryTimelineView.formatSec(startSec),
+                                            TelemetryTimelineView.formatSec(endSec),
+                                            Float.valueOf(zoom),
+                                            Integer.valueOf(series.totalRows)));
+                                }
+
+                                @Override
+                                public void onCursorChanged(int sampleIdx, float timeSec, float spd, float pedal, float brake, float longg) {
+                                    tvCursor.setText(String.format(Locale.US,
+                                            "[%s]  속도 %.0f km/h  ·  가속페달 %.0f%%  ·  브레이크 %.1f bar  ·  전후G %+.2fG",
+                                            TelemetryTimelineView.formatSec(timeSec),
+                                            Float.valueOf(spd), Float.valueOf(pedal),
+                                            Float.valueOf(brake), Float.valueOf(longg)));
+                                }
+                            });
+
+                            peaksBox.removeAllViews();
+                            if (!series.peaks.isEmpty()) {
+                                TextView pkHdr = m2(12.0f, h7, true);
+                                pkHdr.setText("급가감속 피크 (누르면 이동)");
+                                peaksBox.addView(pkHdr);
+                                int limit = Math.min(8, series.peaks.size());
+                                for (int i = 0; i < limit; i++) {
+                                    final DrivingLogStore.PeakEvent pe = series.peaks.get(i);
+                                    Button pkBtn = new Button(VehicleActivity.this);
+                                    pkBtn.setText(String.format(Locale.US, "%s  ·  %s %+.2fG (%d km/h)",
+                                            TelemetryTimelineView.formatSec(pe.timeSec),
+                                            pe.isAccel ? "▲급가속" : "▼급감속",
+                                            Float.valueOf(pe.longg),
+                                            Integer.valueOf(pe.speedKmh)));
+                                    pkBtn.setTextSize(1, 11.5f);
+                                    pkBtn.setAllCaps(false);
+                                    pkBtn.setGravity(19);
+                                    pkBtn.setTextColor(pe.isAccel ? 0xFFFBBF24 : 0xFFFB7185);
+                                    pkBtn.setBackgroundDrawable(J1(d7, i7, 7));
+                                    pkBtn.setPadding(n0(8.0f), n0(4.0f), n0(8.0f), n0(4.0f));
+                                    pkBtn.setOnClickListener(new View.OnClickListener() {
+                                        @Override
+                                        public void onClick(View v) {
+                                            graphView.focusTime(pe.timeSec, 30.0f);
+                                        }
+                                    });
+                                    LinearLayout.LayoutParams lpPk = new LinearLayout.LayoutParams(-1, n0(32.0f));
+                                    lpPk.topMargin = n0(4.0f);
+                                    peaksBox.addView(pkBtn, lpPk);
+                                }
+                            }
+                        }
+                    });
+                }
+            }, "evl-telemetry-load").start();
+        } else {
+            graphView.setData(null, (float) thr, null);
+            tvRange.setText("충전 / 요약 기록 (텔레메트리 없음)");
+            tvCursor.setText("주행 기록을 선택하면 속도·가속페달·브레이크·전후G 그래프가 표시됩니다.");
+        }
+
+        dlg.setContentView(root, new ViewGroup.LayoutParams(dlgW, dlgH));
+        dlg.show();
     }
 
     void o1(int i) {
