@@ -41,6 +41,10 @@ python scripts/build-all.py
 
 > 서명 키는 최초 빌드 시 `keys/` 폴더에 로컬 개발용 키로 자동 생성되며 `.gitignore`에 의해 Git에 커밋되지 않습니다.
 
+## 사용자 매뉴얼
+
+각 탭별 화면 구성과 상세 기능 설명은 [사용자 매뉴얼 (`docs/USER_MANUAL.md`)](docs/USER_MANUAL.md)에서 확인할 수 있습니다.
+
 ## 라이선스 및 출처
 
 - **Casper EV Open 1.0**: GNU AGPL-3.0 (`LICENSE.txt` 참조) — 비공식 오픈소스 프로젝트
