@@ -47,7 +47,7 @@ python scripts/build-all.py
 
 ## 라이선스 및 출처
 
-- **Casper EV Open 1.0**: GNU AGPL-3.0 (`LICENSE.txt` 참조) — 비공식 오픈소스 프로젝트
+- **Casper EV Open 1.0**: GNU AGPL-3.0 (`LICENSE` 전문 및 `LICENSE.txt` 참조) — 비공식 오픈소스 프로젝트
 - **참고 및 기반**: 본 프로젝트는 `CS EV-Link 1.4` (GNU AGPL-3.0)의 패키지 구조와 UX 형태를 참고하여 재구성하고, 캐스퍼 일렉트릭 실차 검증 및 자체 기능(주행 로그, 테마, 앰비언트 연동 등)을 더해 독립적으로 발전시킨 비공식 오픈소스 프로젝트입니다(원 배포자와 무관).
 - **HMG-API 1.1.0 & hmgapi-wireless-cp-aa**: GNU AGPL-3.0 (외부 공개 업스트림 프로젝트)
 - **BusyBox 1.36.1**: GNU GPL-2.0 (`vendor/busybox-LICENSE.txt`)
