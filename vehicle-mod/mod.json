@@ -1,0 +1,18 @@
+{
+  "id": "casper-ev-open-vehicle",
+  "name": "Casper EV Open (Vehicle)",
+  "version": "1.9.0",
+  "hmgapi": ">=1.0.0",
+  "authors": [
+    "Casper EV Open"
+  ],
+  "license": "AGPL-3.0",
+  "description": "Vehicle data for the Casper EV Open app: driving values, doors, climate and read-only BMS battery data.",
+  "hooks": {
+    "jar": "hooks.jar",
+    "entry": "casper.ev.open.vehicle.Entry",
+    "points": {
+      "framework.hkmc_loader.automotive_service": "observe"
+    }
+  }
+}

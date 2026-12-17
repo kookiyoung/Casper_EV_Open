@@ -1,0 +1,10 @@
+# Build artifacts
+out/
+keys/
+# Note: keys/ is excluded from this public repository; build-all.py auto-generates local keys when absent.
+__pycache__/
+*.pyc
+*.class
+*.dex
+.DS_Store
+Thumbs.db

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="175"
+    android:versionName="1.0"
+    package="casper.ev.open.app">
+    <uses-sdk
+        android:minSdkVersion="19"
+        android:targetSdkVersion="19"/>
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.BLUETOOTH"/>
+    <uses-permission android:name="android.permission.GET_TASKS"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <application
+        android:theme="@android:style/Theme.Holo.NoActionBar.Fullscreen"
+        android:label="Casper EV Open"
+        android:allowBackup="false"
+        android:resizeableActivity="true">
+        <meta-data
+            android:name="android.max_aspect"
+            android:value="4"/>
+        <activity
+            android:name="casper.ev.open.app.StatusActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <activity
+            android:name="casper.ev.open.app.VehicleActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <receiver
+            android:name="casper.ev.open.app.NowPlayingReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="casper.ev.open.app.NOW_PLAYING"/>
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="casper.ev.open.app.ChargeService"
+            android:exported="false"/>
+        <receiver android:name="casper.ev.open.app.SmlReceiver">
+            <intent-filter>
+                <action android:name="com.mobis.intent.action.SML_STATUS_CHANGED"/>
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="casper.ev.open.app.AmbientService"
+            android:exported="false"/>
+        <service
+            android:name="casper.ev.open.app.DrivingLogService"
+            android:exported="false"/>
+        <receiver android:name="casper.ev.open.app.MoodBoot">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="casper.ev.open.app.DashBoot"
+            android:enabled="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="casper.ev.open.app.News$Briefing"
+            android:exported="false"/>
+        <receiver android:name="casper.ev.open.app.NavLongReceiver">
+            <intent-filter>
+                <action android:name="com.hkmc.intent.action.NAVI_SHORTCUT_LONG"/>
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "settings": [
+    {
+      "key": "tbt",
+      "type": "toggle",
+      "default": true,
+      "title": "Turn-by-turn on the cluster and HUD",
+      "apply": "rebuild"
+    },
+    {
+      "key": "bridge",
+      "type": "toggle",
+      "default": true,
+      "title": "Wireless CarPlay (Bluetooth bridge and Wi-Fi sessions)",
+      "apply": "rebuild"
+    },
+    {
+      "key": "hide_usb_osd",
+      "type": "toggle",
+      "default": true,
+      "apply": "restart",
+      "title": "Hide \"Reading USB\" notice on wireless CarPlay connect",
+      "description": "A hook in DiPO (no files changed), only on the AX1EV 260902 DiPO build. Wireless CarPlay looks like USB to DiPO, so it shows its wired \"USB를 읽고 있습니다.\" notice on every connect."
+    },
+    {
+      "key": "audio",
+      "type": "toggle",
+      "default": true,
+      "title": "CarPlay music and Siri over Wi-Fi (AAC, Opus)",
+      "apply": "rebuild"
+    },
+    {
+      "key": "usb_drives",
+      "type": "toggle",
+      "default": true,
+      "apply": "restart",
+      "title": "USB drives and hubs don't start wired Android Auto",
+      "description": "A hook in the Android Auto app (no files changed). Without it, a USB drive can block wireless Android Auto until the head unit restarts."
+    },
+    {
+      "key": "usb_carplay_first",
+      "type": "toggle",
+      "default": true,
+      "apply": "live",
+      "title": "A CarPlay device on USB comes before wireless Android Auto",
+      "description": "A hook in the Android Auto app (no files changed). With a CarPlay box (or a wired iPhone) on USB, wireless Android Auto doesn't start; at start-up it waits for a box that was there before, and ends when one comes."
+    },
+    {
+      "key": "usb_carplay_wait",
+      "type": "number",
+      "default": 90,
+      "min": 0,
+      "max": 300,
+      "apply": "live",
+      "title": "Start-up wait for the USB CarPlay device (seconds)"
+    }
+  ]
+}
