@@ -2,7 +2,7 @@ Casper EV Open 1.0 - 라이선스와 출처
 
 Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 비공식 오픈소스 빌드입니다.
 라이선스 원문: https://www.gnu.org/licenses/agpl-3.0.txt
-전체 소스 저장소: https://github.com/kookiyoung/HC_OpenControl
+전체 소스 저장소: https://github.com/kookiyoung/Casper_EV_Open
 
 참고 및 기반
 - 본 프로젝트는 CS EV-Link 1.4 (GNU AGPL-3.0)의 패키지 구조와 UX 형태를 참고하여 재구성하고,
@@ -19,4 +19,4 @@ Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 �
   Casper EV Open 프로젝트(GNU AGPL-3.0).
 - BusyBox 1.36.1 (bin/busybox): GNU GPL-2.0, 수정하지 않음. 자세한 내용은 bin/busybox-LICENSE.txt.
 
-무선 모드를 포함한 전체 대응 소스는 위 GitHub 저장소(https://github.com/kookiyoung/HC_OpenControl)에 공개되어 있습니다.
+무선 모드를 포함한 전체 대응 소스는 위 GitHub 저장소(https://github.com/kookiyoung/Casper_EV_Open)에 공개되어 있습니다.
