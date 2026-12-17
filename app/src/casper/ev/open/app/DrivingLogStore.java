@@ -172,6 +172,7 @@ final class DrivingLogStore {
     static final class TelemetrySeries {
         int totalRows;
         int count;
+        long startEpochMs;
         float totalSec;
         float[] relSec = new float[0];
         float[] spd = new float[0];
@@ -448,6 +449,7 @@ final class DrivingLogStore {
         }
 
         long baseTs = tsList.get(0);
+        out.startEpochMs = baseTs;
         // Peak-preserving downsampling to max 2400 points
         int maxPts = 2400;
         int stride = (n <= maxPts) ? 1 : ((n + maxPts - 1) / maxPts);

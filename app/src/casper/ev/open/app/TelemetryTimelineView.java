@@ -11,6 +11,8 @@ import android.graphics.Shader;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 
 /**
@@ -218,6 +220,15 @@ final class TelemetryTimelineView extends View {
             return String.format(Locale.US, "%d:%02d:%02d", h, m, r);
         }
         return String.format(Locale.US, "%02d:%02d", m, r);
+    }
+
+    static String formatTimeLabel(DrivingLogStore.TelemetrySeries s, float relSec, boolean withDate) {
+        if (s != null && s.startEpochMs > 0L) {
+            long ms = s.startEpochMs + Math.round(relSec * 1000.0f);
+            SimpleDateFormat fmt = new SimpleDateFormat(withDate ? "MM-dd HH:mm:ss" : "HH:mm:ss", Locale.KOREA);
+            return fmt.format(new Date(ms));
+        }
+        return formatSec(relSec);
     }
 
     @Override
@@ -456,14 +467,14 @@ final class TelemetryTimelineView extends View {
             }
         }
 
-        // --- Shared X-Axis time ticks ---
+        // --- Shared X-Axis real date & time ticks ---
         float axisY = top3 + h3 + dp(14.0f);
-        int ticks = 5;
+        int ticks = 4;
         for (int t = 0; t <= ticks; t++) {
             float ratio = t / (float) ticks;
             float tx = plotLeft + ratio * plotWidth;
             float sec = viewStartSec + ratio * viewSpanSec;
-            String lbl = formatSec(sec);
+            String lbl = formatTimeLabel(series, sec, true);
             labelPaint.setTextAlign(t == 0 ? Paint.Align.LEFT : (t == ticks ? Paint.Align.RIGHT : Paint.Align.CENTER));
             canvas.drawText(lbl, tx, axisY, labelPaint);
         }

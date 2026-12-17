@@ -7736,9 +7736,11 @@ public class VehicleActivity extends Activity {
 
             TextView tvSub = m2(12.0f, g7, false);
             long mins = Math.max(1L, rec.durationSec / 60L);
+            int sSoc = rec.startSoc > 100 ? Math.round(rec.startSoc / 2.0f) : rec.startSoc;
+            int eSoc = rec.endSoc > 100 ? Math.round(rec.endSoc / 2.0f) : rec.endSoc;
             if ("charge".equals(rec.type)) {
                 tvSub.setText(String.format(Locale.US, "SOC %d%% → %d%% · +%.1f kWh · 최대 %.1f kW · %d분",
-                        Integer.valueOf(rec.startSoc), Integer.valueOf(rec.endSoc),
+                        Integer.valueOf(sSoc), Integer.valueOf(eSoc),
                         Double.valueOf(rec.addedKwh), Double.valueOf(rec.maxPowerKw), Long.valueOf(mins)));
             } else {
                 double eff = rec.efficiencyKmKwh();
@@ -7978,9 +7980,11 @@ public class VehicleActivity extends Activity {
                 }
                 sb.append("소요: ").append(Math.max(0L, rec.durationSec / 60L)).append("분 ")
                   .append(rec.durationSec % 60L).append("초\n");
+                int sSoc = rec.startSoc > 100 ? Math.round(rec.startSoc / 2.0f) : rec.startSoc;
+                int eSoc = rec.endSoc > 100 ? Math.round(rec.endSoc / 2.0f) : rec.endSoc;
                 if ("charge".equals(rec.type)) {
                     sb.append("방식: ").append(rec.chargeMode).append('\n');
-                    sb.append("SOC: ").append(rec.startSoc).append("% → ").append(rec.endSoc).append("%\n");
+                    sb.append("SOC: ").append(sSoc).append("% → ").append(eSoc).append("%\n");
                     sb.append(String.format(Locale.US, "충전량: +%.2f kWh\n", Double.valueOf(rec.addedKwh)));
                     sb.append(String.format(Locale.US, "최고 출력: %.1f kW", Double.valueOf(rec.maxPowerKw)));
                 } else {
@@ -7989,7 +7993,7 @@ public class VehicleActivity extends Activity {
                     sb.append(String.format(Locale.US, "전비: %s\n", eff > 0.01 ? String.format(Locale.US, "%.2f km/kWh", Double.valueOf(eff)) : "—"));
                     sb.append(String.format(Locale.US, "소비 / 회생: %.2f / %.2f kWh\n",
                             Double.valueOf(rec.usedKwh), Double.valueOf(rec.regenKwh)));
-                    sb.append("SOC: ").append(rec.startSoc).append("% → ").append(rec.endSoc).append("%\n");
+                    sb.append("SOC: ").append(sSoc).append("% → ").append(eSoc).append("%\n");
                     sb.append("최고 속도: ").append(rec.maxSpeedKmh).append(" km/h\n");
                     sb.append(String.format(Locale.US, "최대 가감속: +%.2fG / -%.2fG",
                             Double.valueOf(rec.maxAccelG), Double.valueOf(rec.maxDecelG)));
@@ -8029,9 +8033,9 @@ public class VehicleActivity extends Activity {
                             graphView.setData(series, (float) thr, new TelemetryTimelineView.OnViewStateListener() {
                                 @Override
                                 public void onViewChanged(float startSec, float endSec, float zoom) {
-                                    tvRange.setText(String.format(Locale.US, "시간축 %s ~ %s (%.1fx · %d샘플)",
-                                            TelemetryTimelineView.formatSec(startSec),
-                                            TelemetryTimelineView.formatSec(endSec),
+                                    tvRange.setText(String.format(Locale.US, "%s ~ %s (%.1fx · %d샘플)",
+                                            TelemetryTimelineView.formatTimeLabel(series, startSec, true),
+                                            TelemetryTimelineView.formatTimeLabel(series, endSec, false),
                                             Float.valueOf(zoom),
                                             Integer.valueOf(series.totalRows)));
                                 }
@@ -8040,7 +8044,7 @@ public class VehicleActivity extends Activity {
                                 public void onCursorChanged(int sampleIdx, float timeSec, float spd, float pedal, float brake, float longg) {
                                     tvCursor.setText(String.format(Locale.US,
                                             "[%s]  속도 %.0f km/h  ·  가속페달 %.0f%%  ·  브레이크 %.1f bar  ·  전후G %+.2fG",
-                                            TelemetryTimelineView.formatSec(timeSec),
+                                            TelemetryTimelineView.formatTimeLabel(series, timeSec, true),
                                             Float.valueOf(spd), Float.valueOf(pedal),
                                             Float.valueOf(brake), Float.valueOf(longg)));
                                 }
@@ -8056,7 +8060,7 @@ public class VehicleActivity extends Activity {
                                     final DrivingLogStore.PeakEvent pe = series.peaks.get(i);
                                     Button pkBtn = new Button(VehicleActivity.this);
                                     pkBtn.setText(String.format(Locale.US, "%s  ·  %s %+.2fG (%d km/h)",
-                                            TelemetryTimelineView.formatSec(pe.timeSec),
+                                            TelemetryTimelineView.formatTimeLabel(series, pe.timeSec, false),
                                             pe.isAccel ? "▲급가속" : "▼급감속",
                                             Float.valueOf(pe.longg),
                                             Integer.valueOf(pe.speedKmh)));

@@ -204,9 +204,9 @@ public class DrivingLogService extends Service {
         int chgSts = getInt(full, "mChgSts", 0);
         boolean charging = fastChg || stdChg || (chgSts != 0 && chgSts != 255);
 
-        int soc = getInt(full, "mDisplaySoc", -1);
-        if (soc >= 0 && soc <= 200) {
-            lastSoc = soc;
+        int rawSoc = getInt(full, "mDisplaySoc", -1);
+        if (rawSoc >= 0 && rawSoc <= 200) {
+            lastSoc = Math.round(rawSoc / 2.0f);
         }
         int capa = getInt(full, "BmsEvEnergyCapa", -1);
         if (capa > 1000 && capa < 200000) {
