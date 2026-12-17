@@ -572,6 +572,76 @@ final class DrivingLogStore {
 
     private static final Pattern COORD_PATTERN = Pattern.compile("^\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)\\s*$");
     private static final String GEO_CACHE_NAME = "geo_cache.json";
+    private static volatile boolean sEmdLoaded = false;
+    private static float[] sEmdLat = new float[0];
+    private static float[] sEmdLon = new float[0];
+    private static String[] sEmdName = new String[0];
+
+    private static synchronized void ensureOfflineEmdLoaded(Context ctx) {
+        if (sEmdLoaded || ctx == null) return;
+        sEmdLoaded = true;
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("kr_emd.tsv"), "UTF-8"));
+            List<Float> lats = new ArrayList<Float>(3600);
+            List<Float> lons = new ArrayList<Float>(3600);
+            List<String> names = new ArrayList<String>(3600);
+            String line;
+            while ((line = br.readLine()) != null) {
+                int t1 = line.indexOf('\t');
+                if (t1 <= 0) continue;
+                int t2 = line.indexOf('\t', t1 + 1);
+                if (t2 <= t1) continue;
+                try {
+                    lats.add(Float.parseFloat(line.substring(0, t1)));
+                    lons.add(Float.parseFloat(line.substring(t1 + 1, t2)));
+                    names.add(line.substring(t2 + 1).trim());
+                } catch (Throwable ignored) {
+                }
+            }
+            int n = lats.size();
+            sEmdLat = new float[n];
+            sEmdLon = new float[n];
+            sEmdName = new String[n];
+            for (int i = 0; i < n; i++) {
+                sEmdLat[i] = lats.get(i);
+                sEmdLon[i] = lons.get(i);
+                sEmdName[i] = names.get(i);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    static String lookupOfflineEmd(Context ctx, double lat, double lon) {
+        // Rough bounding box for South Korea (including Jeju/Ulleung/Dokdo)
+        if (lat < 33.0 || lat > 38.7 || lon < 124.5 || lon > 132.0) {
+            return "";
+        }
+        ensureOfflineEmdLoaded(ctx);
+        int n = sEmdLat.length;
+        if (n == 0) return "";
+        double cosLat = Math.cos(Math.toRadians(lat));
+        double bestD2 = Double.MAX_VALUE;
+        int bestIdx = -1;
+        for (int i = 0; i < n; i++) {
+            double dLat = sEmdLat[i] - lat;
+            double dLon = (sEmdLon[i] - lon) * cosLat;
+            double d2 = (dLat * dLat) + (dLon * dLon);
+            if (d2 < bestD2) {
+                bestD2 = d2;
+                bestIdx = i;
+            }
+        }
+        // Only match if within ~0.25 deg (~27 km)
+        if (bestIdx >= 0 && bestD2 < 0.0625) {
+            return sEmdName[bestIdx];
+        }
+        return "";
+    }
 
     static boolean isCoordString(String s) {
         return s != null && COORD_PATTERN.matcher(s).matches();
@@ -716,7 +786,8 @@ final class DrivingLogStore {
                 try { conn.disconnect(); } catch (Throwable ignored) {}
             }
         }
-        return "";
+        // 3) Offline built-in Korean 읍/면/동/리 lookup (works with zero internet)
+        return lookupOfflineEmd(ctx, lat, lon);
     }
 
     private static String getTmuLocTitle() {
