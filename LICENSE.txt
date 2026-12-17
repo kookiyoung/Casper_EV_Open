@@ -4,6 +4,11 @@ Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 �
 라이선스 원문: https://www.gnu.org/licenses/agpl-3.0.txt
 전체 소스 저장소: https://github.com/kookiyoung/HC_OpenControl
 
+참고 및 기반
+- 본 프로젝트는 CS EV-Link 1.4 (GNU AGPL-3.0)의 패키지 구조와 UX 형태를 참고하여 재구성하고,
+  캐스퍼 일렉트릭 실차 검증 및 자체 기능(주행 로그, 테마, 앰비언트 연동 등)을 더해 독립적으로 발전시킨
+  비공식 오픈소스 프로젝트입니다(원 배포자와 무관).
+
 함께 들어 있는 것
 - HMG-API 1.1.0 (packages/hmgapi.zip): VysseCodes, GNU AGPL-3.0, 수정하지 않은 공식 배포 파일.
   소스: https://github.com/Open-HMG/HMG-API (태그 v1.1.0)
