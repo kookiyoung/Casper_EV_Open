@@ -155,7 +155,7 @@ sleep 1
 done
 rm -f "$W/watch.pid"
 }
-REPORT_MAIL=orisentra@gmail.com
+REPORT_MAIL=https://github.com/kookiyoung/Casper_EV_Open/issues
 rprog() { kv_write "$RPROG" "boot=$(boot_id)" "req=${REQID:-0}" "state=$1" "pct=$2" "stage=$3"; }
 mask() { $BB sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/xx:xx:xx:xx:xx:xx/g; s/psk=.*/psk=(지움)/; s/wpa_passphrase=.*/wpa_passphrase=(지움)/'; }
 report() {
