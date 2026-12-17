@@ -1,7 +1,7 @@
 [nemesis]
 type=execute
 id=casper-ev-open-usb-installer
-name=Casper EV Open 1.4 설치 (HMG-API 포함)
-version=2026120722
+name=Casper EV Open 1.0 설치 (HMG-API 포함)
+version=2026121723
 compat=gen5w
 path=NEMESIS.sh

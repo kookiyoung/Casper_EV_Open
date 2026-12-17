@@ -1,4 +1,4 @@
-Casper EV Open 1.4 - USB 설치 파일 (캐스퍼 일렉트릭 AX1EV.KOR 260902 전용)
+Casper EV Open 1.0 - USB 설치 파일 (캐스퍼 일렉트릭 AX1EV.KOR 260902 전용)
 
 필요한 것: NEMESIS가 설치된 Gen5W 헤드유닛(권장 1.17.2 · 최소 1.16.9, 1.17.1은 사용 금지). HMG-API(1.1.0)는 이 USB가 함께 설치합니다.
 주의: NEMESIS 1.17 이상을 쓰려면 HMG-API 1.1.0이 먼저 있어야 합니다. NEMESIS 1.17이 설치된 뒤에는 HMG-API를 지우지 마세요(헤드유닛이 켜지지 않습니다). 업데이트만 하세요.
@@ -13,8 +13,8 @@ Casper EV Open 1.4 - USB 설치 파일 (캐스퍼 일렉트릭 AX1EV.KOR 260902 
      ├─ README.txt
      ├─ LICENSE.txt
      └─ packages
-         ├─ hmgapi.zip        ← 압축을 풀지 마세요
-         └─ casper.ev.open.zip     ← 압축을 풀지 마세요
+         ├─ hmgapi.zip              ← 압축을 풀지 마세요
+         └─ casper.ev.open.zip      ← 압축을 풀지 마세요
 3. 시동을 켜고 Gen5W 헤드유닛 화면이 다 뜬 뒤 USB를 꽂고, NEMESIS 창에서 실행을 누릅니다.
 4. HMG-API(없거나 옛 판일 때만) → Casper EV Open 순서로 설치하고 Gen5W 헤드유닛이 다시 시작합니다. 1~2분 걸릴 수 있으니 그동안 USB를 빼지 마세요.
 5. 다시 켜지면 USB를 뺍니다. 설치 창이 또 뜨면 "아니오"를 누르세요(이미 설치된 상태입니다).

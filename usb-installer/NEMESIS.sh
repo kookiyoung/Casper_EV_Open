@@ -58,7 +58,7 @@ md5of() { set -- $(md5 "$1" 2>/dev/null || md5sum "$1" 2>/dev/null); echo "$1"; 
 STAMP=/data/nemesis/backup/casper.ev.open/usb-installed
 ZSUM=$(md5of "$PWD/packages/casper.ev.open.zip")
 PROD=$(getprop ro.build.product)
-log "Casper EV Open USB 클린 설치기 1.5-Unified · Gen5W 헤드유닛 $PROD"
+log "Casper EV Open USB 클린 설치기 1.0 · Gen5W 헤드유닛 $PROD"
 case "$PROD" in
 AX1EV.KOR.*.260902) ;;
 *) log "캐스퍼 일렉트릭(AX1EV.KOR 260902) Gen5W 헤드유닛이 아닙니다. 아무것도 설치하지 않았습니다."; exit 1 ;;
@@ -68,7 +68,7 @@ HV=
 HMG_OK=
 installed hmgapi && [ -n "$HV" ] && ! ver_lt "$HV" $HMG_NEED && HMG_OK=1
 if [ -n "$ZSUM" ] && [ -n "$HMG_OK" ] && installed casper.ev.open && [ "$(cat "$STAMP" 2>/dev/null)" = "$ZSUM" ] && pm path casper.ev.open.app 2>/dev/null | grep -q '^package:'; then
-log "이 USB의 Casper EV Open 1.5-Unified가 이미 설치되어 있습니다. 다시 설치하지 않고 재부팅도 하지 않습니다. 이제 USB를 빼 주세요."
+log "이 USB의 Casper EV Open 1.0이 이미 설치되어 있습니다. 다시 설치하지 않고 재부팅도 하지 않습니다. 이제 USB를 빼 주세요."
 exit 0
 fi
 if [ -n "$HMG_OK" ]; then
