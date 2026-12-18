@@ -18,5 +18,6 @@ Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 �
 - 상태·제어 화면 앱(CasperEVOpen.apk), 차량 모드(casper-ev-open-vehicle.zip), 서비스 스크립트(svc, lib, bin, scripts):
   Casper EV Open 프로젝트(GNU AGPL-3.0).
 - BusyBox 1.36.1 (bin/busybox): GNU GPL-2.0, 수정하지 않음. 자세한 내용은 bin/busybox-LICENSE.txt.
+- SmartTube 32.99 (app/SmartTube.apk, org.smarttube.stable): yuliskov/SmartTube, GNU GPL-3.0 (https://github.com/yuliskov/SmartTube).
 
 무선 모드를 포함한 전체 대응 소스는 위 GitHub 저장소(https://github.com/kookiyoung/Casper_EV_Open)에 공개되어 있습니다.

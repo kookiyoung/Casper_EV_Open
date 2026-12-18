@@ -99,8 +99,22 @@ rm -f "$APK_TMP"
 case "$r" in
 *Success*) mkdir -p "$BK"; $BB md5sum < "$apk" | $BB cut -d' ' -f1 > "$BK/app.md5"; return 0 ;;
 esac
-echo "${r:-pm 응답 없음}" | $BB tr '\n' ' ' | $BB cut -c1-160
-return 1
+    echo "${r:-pm 응답 없음}" | $BB tr '\n' ' ' | $BB cut -c1-160
+    return 1
+}
+SMARTTUBE_ID=org.smarttube.stable
+smarttube_here() { pm path $SMARTTUBE_ID 2>/dev/null | $BB grep -q '^package:'; }
+smarttube_install() {
+    local apk=$APP/app/SmartTube.apk tmp=${SHR}-st.$$.apk r
+    [ -f "$apk" ] || return 0
+    smarttube_here && return 0
+    $BB cp -f "$apk" "$tmp" 2>/dev/null && chmod 644 "$tmp" || { rm -f "$tmp"; return 1; }
+    r=$(pm_install "$tmp")
+    rm -f "$tmp"
+    case "$r" in
+    *Success*) return 0 ;;
+    esac
+    return 1
 }
 prog() {
 kv_write "${SHR}-progress.txt" "boot=$(boot_id)" "state=$1" "pct=$2" "stage=$3" "ust=${PROG_UST:-$(up_s)}" "ut=$(up_s)"

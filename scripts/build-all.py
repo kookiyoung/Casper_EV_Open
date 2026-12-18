@@ -349,6 +349,9 @@ def build_nemesis_package(wireless_zip: Path, vehicle_zip: Path, app_apk: Path, 
         write_zip_entry(zf, "hmgapi/wireless-carplay-aa.zip", wireless_zip.read_bytes(), mode=0o644)
         write_zip_entry(zf, "hmgapi/casper-ev-open-vehicle.zip", vehicle_zip.read_bytes(), mode=0o644)
         write_zip_entry(zf, "app/CasperEVOpen.apk", app_apk.read_bytes(), mode=0o644)
+        smarttube_apk = ROOT / "vendor" / "SmartTube.apk"
+        if smarttube_apk.is_file():
+            write_zip_entry(zf, "app/SmartTube.apk", smarttube_apk.read_bytes(), mode=0o644)
 
     print(f"[OK] Built {out_pkg.name}: {out_pkg.stat().st_size:,} bytes")
     return out_pkg

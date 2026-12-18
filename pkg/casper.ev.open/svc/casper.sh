@@ -11,10 +11,12 @@ app_sync() {
 local sum r
 [ -f "$APK" ] || return 0
 sum=$($BB md5sum < "$APK" | $BB cut -d' ' -f1)
-app_here && [ "$(cat "$BK/app.md5" 2>/dev/null)" = "$sum" ] && return 0
-if r=$(app_install); then log "상태 화면 앱 설치함"; return 0; fi
-log "상태 화면 앱 설치 실패: $r"
-return 1
+if ! app_here || [ "$(cat "$BK/app.md5" 2>/dev/null)" != "$sum" ]; then
+    if r=$(app_install); then log "상태 화면 앱 설치함"
+    else log "상태 화면 앱 설치 실패: $r"; return 1; fi
+fi
+smarttube_install && [ -f "$APP/app/SmartTube.apk" ] && log "SmartTube 확인/설치 완료"
+return 0
 }
 setup_run() {
 local r

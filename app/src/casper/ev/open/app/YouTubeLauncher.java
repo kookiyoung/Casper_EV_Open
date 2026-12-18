@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 final class YouTubeLauncher {
 
     private static final String[] CANDIDATE_PKGS = {
+        "org.smarttube.stable",
         "org.smarttube.beta",
         "com.teamsmart.videomanager.tv",
         "com.liskovsoft.smarttubetv",

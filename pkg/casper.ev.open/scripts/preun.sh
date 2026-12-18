@@ -37,6 +37,7 @@ done
 [ "$(cat "$BK/wifi_on" 2>/dev/null)" = 1 ] && [ "$(settings get global wifi_on 2>/dev/null)" != 1 ] && settings put global wifi_on 1
 [ -f "$BK/wifi_on" ] && [ "$(cat "$BK/wifi_on" 2>/dev/null)" != 1 ] && svc wifi disable
 pm uninstall $APP_ID >/dev/null 2>&1
+pm uninstall org.smarttube.stable >/dev/null 2>&1
 rm -rf "$W" "$BK"
 rm -f "${SHR}"-*.txt "${SHR}"-*.tmp
 echo "Casper EV Open를 삭제했습니다. Gen5W 헤드유닛을 재부팅하면 원래대로 돌아옵니다.$msg"
