@@ -15,8 +15,15 @@ if ! app_here || [ "$(cat "$BK/app.md5" 2>/dev/null)" != "$sum" ]; then
     if r=$(app_install); then log "상태 화면 앱 설치함"
     else log "상태 화면 앱 설치 실패: $r"; return 1; fi
 fi
-smarttube_install && [ -f "$APP/app/SmartTube.apk" ] && log "SmartTube 확인/설치 완료"
 return 0
+}
+smarttube_kick() {
+[ -f "$APP/app/SmartTube.apk" ] || return 0
+smarttube_here && return 0
+pid_alive "$W/stinstall.pid" && return 0
+[ "$(cat "$W/smarttube.tried" 2>/dev/null)" = "$(boot_id)" ] && return 0
+( sleep 4; smarttube_install ) &
+pid_mark $! "$W/stinstall.pid"
 }
 setup_run() {
 local r
@@ -49,6 +56,7 @@ wl_read
 if [ "$WL_ON" = 0 ]; then
 if [ "$MOD_NEW" = 1 ]; then prog reboot 100 "Casper EV Open 모드를 새로 넣었습니다. Gen5W 헤드유닛을 3분 후 재부팅해 주세요."
 else prog done 100 "무선 연결을 꺼 두었습니다(유선만)."; fi
+smarttube_kick
 return 0
 fi
 prog run 85 "설정을 적용하는 중입니다"
@@ -70,6 +78,7 @@ else
 prog fail 100 "HMG-API 적용에 실패했습니다. 다음 부팅에 다시 시도합니다."
 fi ;;
 esac
+smarttube_kick
 return 0
 }
 setup_key() { echo "$(boot_id) $(cat "$APK" "$APP"/hmgapi/*.zip 2>/dev/null | $BB md5sum | $BB cut -d' ' -f1)"; }
@@ -101,7 +110,7 @@ stop_all() {
 local f p
 $BB pkill -f "inotifyd - $AF" 2>/dev/null
 $BB pkill -f "logcat .*MzSdsTmuComm" 2>/dev/null
-for f in setup focus art boot confwatch news recon; do
+for f in setup focus art boot confwatch news recon stinstall; do
 pid_alive "$W/$f.pid" && { read -r p _ < "$W/$f.pid"; kill "$p" 2>/dev/null; }
 rm -f "$W/$f.pid"
 done
@@ -111,6 +120,7 @@ log "서비스 멈춤"
 main() {
 umask 077
 mkdir -p "$W" "$BK"
+rm -f "${SHR}"-app.*.apk "${SHR}"-st.*.apk 2>/dev/null
 log "서비스 시작(Casper EV Open $PKG_VER, 부팅 뒤 $(up_s)초)"
 [ -f "$BK/wl.ours" ] && $BB mv -f "$BK/wl.ours" "$BK/wl.off"
 [ -f "$BK/mod.ours" ] && $BB mv -f "$BK/mod.ours" "$BK/$WMOD.ours"

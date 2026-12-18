@@ -5,6 +5,8 @@ import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
 import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -516,14 +518,22 @@ final class DrivingLogStore {
             String line;
             while ((line = br.readLine()) != null) {
                 if (line.length() == 0 || line.startsWith("ts,")) continue;
-                String[] parts = line.split(",");
-                if (parts.length < 5) continue;
+                int c1 = line.indexOf(',');
+                if (c1 <= 0) continue;
+                int c2 = line.indexOf(',', c1 + 1);
+                if (c2 <= c1) continue;
+                int c3 = line.indexOf(',', c2 + 1);
+                if (c3 <= c2) continue;
+                int c4 = line.indexOf(',', c3 + 1);
+                if (c4 <= c3) continue;
+                int c5 = line.indexOf(',', c4 + 1);
+                int end4 = (c5 > c4) ? c5 : line.length();
                 try {
-                    long ts = Long.parseLong(parts[0]);
-                    int spd = Integer.parseInt(parts[1]);
-                    float ped = Float.parseFloat(parts[2]);
-                    float brk = Float.parseFloat(parts[3]);
-                    float lg = Float.parseFloat(parts[4]);
+                    long ts = Long.parseLong(line.substring(0, c1));
+                    int spd = Integer.parseInt(line.substring(c1 + 1, c2));
+                    float ped = Float.parseFloat(line.substring(c2 + 1, c3));
+                    float brk = Float.parseFloat(line.substring(c3 + 1, c4));
+                    float lg = Float.parseFloat(line.substring(c4 + 1, end4));
                     tsList.add(ts);
                     spdList.add(spd);
                     pedList.add(ped);
@@ -818,12 +828,35 @@ final class DrivingLogStore {
         }
     }
 
+    private static boolean hasActiveNetwork(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            NetworkInfo ni = cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     static String reverseGeocode(Context ctx, double lat, double lon) {
         String gridKey = String.format(Locale.US, "%.3f,%.3f", Double.valueOf(lat), Double.valueOf(lon));
         String cached = lookupGeoCache(ctx, gridKey);
         if (cached != null) return cached;
 
-        // 1) Try platform Geocoder if present
+        // 1) Offline built-in Korean 읍/면/동/리 lookup first (<1ms, zero network timeout stall)
+        String offline = lookupOfflineEmd(ctx, lat, lon);
+        if (offline.length() > 0) {
+            saveGeoCache(ctx, gridKey, offline);
+            return offline;
+        }
+
+        if (!hasActiveNetwork(ctx)) {
+            return "";
+        }
+
+        // 2) Try platform Geocoder if present and online
         try {
             if (Geocoder.isPresent()) {
                 Geocoder geo = new Geocoder(ctx, Locale.KOREA);
@@ -840,7 +873,7 @@ final class DrivingLogStore {
         } catch (Throwable ignored) {
         }
 
-        // 2) Try Nominatim via vehicle network (TLS 1.2)
+        // 3) Try Nominatim via vehicle network (TLS 1.2) with tight timeout
         HttpURLConnection conn = null;
         try {
             String url = String.format(Locale.US,
@@ -850,9 +883,9 @@ final class DrivingLogStore {
             if (conn instanceof HttpsURLConnection) {
                 ((HttpsURLConnection) conn).setSSLSocketFactory(C0064q.a());
             }
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(5000);
-            conn.setRequestProperty("User-Agent", "CasperEVOpen/1.0");
+            conn.setConnectTimeout(2500);
+            conn.setReadTimeout(2500);
+            conn.setRequestProperty("User-Agent", "CasperEVOpen/1.1");
             if (conn.getResponseCode() == 200) {
                 InputStream is = conn.getInputStream();
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -884,8 +917,7 @@ final class DrivingLogStore {
                 try { conn.disconnect(); } catch (Throwable ignored) {}
             }
         }
-        // 3) Offline built-in Korean 읍/면/동/리 lookup (works with zero internet)
-        return lookupOfflineEmd(ctx, lat, lon);
+        return "";
     }
 
     private static String getTmuLocTitle() {

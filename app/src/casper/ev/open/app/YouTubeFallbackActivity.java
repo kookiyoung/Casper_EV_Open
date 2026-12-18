@@ -56,7 +56,7 @@ public class YouTubeFallbackActivity extends Activity {
             @Override
             public void onClick(View v) {
                 Intent i = new Intent(YouTubeFallbackActivity.this, VehicleActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 startActivity(i);
                 finish();
             }
@@ -114,7 +114,18 @@ public class YouTubeFallbackActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (webView != null) {
-            try { webView.destroy(); } catch (Throwable ignored) {}
+            try {
+                if (webView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.stopLoading();
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(null);
+                webView.loadUrl("about:blank");
+                webView.removeAllViews();
+                webView.destroy();
+            } catch (Throwable ignored) {
+            }
             webView = null;
         }
         super.onDestroy();

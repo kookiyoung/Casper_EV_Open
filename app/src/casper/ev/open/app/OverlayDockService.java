@@ -10,9 +10,12 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
@@ -51,6 +54,10 @@ public class OverlayDockService extends Service {
     private TextView climateSummaryTv;
     private boolean collapsed = false;
     private float density = 1.0f;
+    private PowerManager powerMgr;
+    private HandlerThread guardThread;
+    private Handler guardHandler;
+    private volatile boolean lastReverseHide = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideClimateTask = new Runnable() {
         @Override
@@ -110,8 +117,12 @@ public class OverlayDockService extends Service {
         super.onCreate();
         density = getResources().getDisplayMetrics().density;
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        powerMgr = (PowerManager) getSystemService(Context.POWER_SERVICE);
         buildOverlay();
-        handler.post(guardTick);
+        guardThread = new HandlerThread("ceo-dock-guard", Process.THREAD_PRIORITY_BACKGROUND);
+        guardThread.start();
+        guardHandler = new Handler(guardThread.getLooper());
+        guardHandler.post(guardTick);
     }
 
     @Override
@@ -125,7 +136,17 @@ public class OverlayDockService extends Service {
 
     @Override
     public void onDestroy() {
-        handler.removeCallbacks(guardTick);
+        if (guardHandler != null) {
+            guardHandler.removeCallbacks(guardTick);
+        }
+        if (guardThread != null) {
+            try {
+                guardThread.quitSafely();
+            } catch (Throwable ignored) {
+            }
+            guardThread = null;
+            guardHandler = null;
+        }
         handler.removeCallbacks(hideClimateTask);
         hideClimatePanel();
         if (wm != null && root != null) {
@@ -446,21 +467,27 @@ public class OverlayDockService extends Service {
 
     private void launchLauncherTab(int tab) {
         markUserAppLaunch();
+        if (sLauncherForeground && VehicleActivity.switchTabIfActive(tab)) {
+            return;
+        }
         Intent i = new Intent(this, VehicleActivity.class);
         i.putExtra("tab", tab);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(i);
     }
 
     private void launchAndroidAuto() {
         try {
-            // Request Gen5W mode 116 (Android Auto) if service is available
-            IBinder modeSvc = (IBinder) Class.forName("android.os.ServiceManager")
-                    .getMethod("getService", String.class).invoke(null, "com.hkmc.micom.mode");
+            // Request Gen5W mode 116 (Android Auto) with proper AIDL interface token
+            IBinder modeSvc = AbstractC0024g.n("com.hkmc.micom.mode");
             if (modeSvc != null) {
                 Parcel data = Parcel.obtain();
                 Parcel reply = Parcel.obtain();
                 try {
+                    String desc = AbstractC0024g.getCachedDescriptor("com.hkmc.micom.mode", modeSvc);
+                    if (desc != null) {
+                        data.writeInterfaceToken(desc);
+                    }
                     data.writeInt(116);
                     data.writeInt(0);
                     data.writeString(getPackageName());
@@ -483,24 +510,47 @@ public class OverlayDockService extends Service {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean isScreenInteractive() {
+        return powerMgr == null || powerMgr.isScreenOn();
+    }
+
+    private final Runnable applyReverseUiTask = new Runnable() {
+        @Override
+        public void run() {
+            if (root == null) return;
+            boolean hide = lastReverseHide;
+            int want = hide ? View.GONE : View.VISIBLE;
+            if (hide) {
+                hideClimatePanel();
+            }
+            if (root.getVisibility() != want) {
+                root.setVisibility(want);
+            }
+        }
+    };
+
     private final Runnable guardTick = new Runnable() {
         @Override
         public void run() {
-            if (root != null) {
+            long nextMs = 350L;
+            if (!isScreenInteractive()) {
+                nextMs = 1500L;
+            } else if (root != null) {
                 boolean hide = false;
                 try {
                     hide = AbstractC0024g.isReverseActive();
                 } catch (Throwable ignored) {
                 }
-                int want = hide ? View.GONE : View.VISIBLE;
-                if (hide) {
-                    hideClimatePanel();
-                }
-                if (root.getVisibility() != want) {
-                    root.setVisibility(want);
+                if (hide != lastReverseHide) {
+                    lastReverseHide = hide;
+                    handler.post(applyReverseUiTask);
                 }
             }
-            handler.postDelayed(this, 350L);
+            Handler gh = guardHandler;
+            if (gh != null) {
+                gh.postDelayed(this, nextMs);
+            }
         }
     };
 }

@@ -73,12 +73,31 @@ log "알림: $*"
 ( umask 022
 { [ -f "$f" ] && $BB tail -n 4 "$f"; echo "$(date +%s) $(boot_id) $*"; } > "$f.tmp" 2>/dev/null && chmod 644 "$f.tmp" && $BB mv -f "$f.tmp" "$f" ) 2>/dev/null
 }
+pm_lock_acquire() {
+local lk=${SHR}-pm.lock i=0
+while ! mkdir "$lk" 2>/dev/null; do
+if ! pid_alive "$lk/pid"; then
+rm -rf "$lk" 2>/dev/null
+continue
+fi
+i=$((i + 1))
+[ "$i" -ge 90 ] && return 1
+sleep 1
+done
+pid_mark $$ "$lk/pid"
+return 0
+}
+pm_lock_release() {
+rm -rf "${SHR}-pm.lock" 2>/dev/null
+}
 pm_install() {
+pm_lock_acquire || { echo "다른 앱 설치 대기 시간 초과"; return 1; }
 if [ "$(prop sys.boot_completed)" = 1 ]; then
-( trap '$SETPROP sys.boot_completed 1' EXIT; trap 'exit 1' TERM INT HUP
+( trap '$SETPROP sys.boot_completed 1; pm_lock_release' EXIT; trap 'exit 1' TERM INT HUP
 $SETPROP sys.boot_completed 0; pm install -r "$1" 2>&1 )
 else
-pm install -r "$1" 2>&1
+( trap 'pm_lock_release' EXIT; trap 'exit 1' TERM INT HUP
+pm install -r "$1" 2>&1 )
 fi
 }
 app_here() { pm path $APP_ID 2>/dev/null | $BB grep -q '^package:'; }
@@ -103,17 +122,29 @@ esac
     return 1
 }
 SMARTTUBE_ID=org.smarttube.stable
+data_free_kb() {
+$BB df -k /data 2>/dev/null | $BB awk 'NR>1 && $(NF-2) ~ /^[0-9]+$/ {print $(NF-2); exit}'
+}
 smarttube_here() { pm path $SMARTTUBE_ID 2>/dev/null | $BB grep -q '^package:'; }
 smarttube_install() {
-    local apk=$APP/app/SmartTube.apk tmp=${SHR}-st.$$.apk r
+    local apk=$APP/app/SmartTube.apk tmp=${SHR}-st.$$.apk free_kb r
     [ -f "$apk" ] || return 0
     smarttube_here && return 0
+    [ "$(cat "$W/smarttube.tried" 2>/dev/null)" = "$(boot_id)" ] && return 0
+    mkdir -p "$W" 2>/dev/null
+    echo "$(boot_id)" > "$W/smarttube.tried"
+    free_kb=$(data_free_kb)
+    if [ -n "$free_kb" ] && [ "$free_kb" -lt 81920 ] 2>/dev/null; then
+        log "SmartTube 자동 설치 건너뜀: /data 여유 공간 부족(${free_kb}KB)"
+        return 1
+    fi
     $BB cp -f "$apk" "$tmp" 2>/dev/null && chmod 644 "$tmp" || { rm -f "$tmp"; return 1; }
     r=$(pm_install "$tmp")
     rm -f "$tmp"
     case "$r" in
-    *Success*) return 0 ;;
+    *Success*) log "SmartTube 자동 설치 완료"; return 0 ;;
     esac
+    log "SmartTube 자동 설치 실패: $(echo "${r:-응답 없음}" | $BB tr '\n' ' ' | $BB cut -c1-120)"
     return 1
 }
 prog() {

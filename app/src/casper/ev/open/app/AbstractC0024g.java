@@ -2,6 +2,7 @@ package casper.ev.open.app;
 
 import android.os.IBinder;
 import android.os.Parcel;
+import android.os.SystemClock;
 import dalvik.system.PathClassLoader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -29,7 +30,25 @@ abstract class AbstractC0024g {
     };
 
     static final ConcurrentHashMap<String, IBinder> BINDER_CACHE = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, String> DESCRIPTOR_CACHE = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, Long> MISS_TIME_CACHE = new ConcurrentHashMap<>();
+    private static final long MISS_COOLDOWN_MS = 2500L;
     static volatile Method GET_SERVICE_METHOD = null;
+
+    static String getCachedDescriptor(String svcName, IBinder binder) {
+        if (binder == null) return null;
+        String cached = DESCRIPTOR_CACHE.get(svcName);
+        if (cached != null) {
+            return cached.length() > 0 ? cached : null;
+        }
+        try {
+            String desc = binder.getInterfaceDescriptor();
+            DESCRIPTOR_CACHE.put(svcName, desc != null ? desc : "");
+            return (desc != null && desc.length() > 0) ? desc : null;
+        } catch (Throwable unused) {
+            return null;
+        }
+    }
 
     static boolean a() {
         return n("com.hkmc.micom.power") != null;
@@ -181,8 +200,8 @@ abstract class AbstractC0024g {
             Parcel d2 = Parcel.obtain();
             Parcel r2 = Parcel.obtain();
             try {
-                String desc = modeSvc.getInterfaceDescriptor();
-                if (desc != null && desc.length() > 0) {
+                String desc = getCachedDescriptor("com.hkmc.micom.mode", modeSvc);
+                if (desc != null) {
                     d2.writeInterfaceToken(desc);
                 }
                 if (modeSvc.transact(29, d2, r2, 0)) {
@@ -204,9 +223,12 @@ abstract class AbstractC0024g {
             return false;
         }
         int start = idx + prefix.length();
+        int len = dump.length();
         int end = dump.indexOf('\n', start);
-        String val = (end >= 0 ? dump.substring(start, end) : dump.substring(start)).trim();
-        return want.equals(val);
+        if (end < 0) end = len;
+        while (start < end && dump.charAt(start) <= ' ') start++;
+        while (end > start && dump.charAt(end - 1) <= ' ') end--;
+        return (end - start) == want.length() && dump.regionMatches(start, want, 0, want.length());
     }
 
     static void j() {
@@ -242,8 +264,17 @@ abstract class AbstractC0024g {
 
     static IBinder n(String str) {
         IBinder cached = BINDER_CACHE.get(str);
-        if (cached != null && cached.isBinderAlive()) {
-            return cached;
+        if (cached != null) {
+            if (cached.isBinderAlive()) {
+                return cached;
+            }
+            BINDER_CACHE.remove(str);
+            DESCRIPTOR_CACHE.remove(str);
+        }
+        long now = SystemClock.elapsedRealtime();
+        Long lastMiss = MISS_TIME_CACHE.get(str);
+        if (lastMiss != null && (now - lastMiss.longValue()) < MISS_COOLDOWN_MS) {
+            return null;
         }
         try {
             Method m = GET_SERVICE_METHOD;
@@ -254,11 +285,14 @@ abstract class AbstractC0024g {
             IBinder b2 = (IBinder) m.invoke(null, str);
             if (b2 != null) {
                 BINDER_CACHE.put(str, b2);
+                MISS_TIME_CACHE.remove(str);
             } else {
                 BINDER_CACHE.remove(str);
+                MISS_TIME_CACHE.put(str, Long.valueOf(now));
             }
             return b2;
         } catch (Exception unused) {
+            MISS_TIME_CACHE.put(str, Long.valueOf(now));
             return null;
         }
     }

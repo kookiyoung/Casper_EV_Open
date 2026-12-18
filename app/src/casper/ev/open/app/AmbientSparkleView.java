@@ -239,8 +239,16 @@ final class AmbientSparkleView extends View {
     }
 
     @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE && active) {
+            postInvalidateDelayed(70L);
+        }
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
-        if (lastW <= 0 || lastH <= 0) return;
+        if (lastW <= 0 || lastH <= 0 || !active || !isShown()) return;
 
         float t = SystemClock.uptimeMillis() * 0.001f;
         if ("fun_xmas".equals(themeId)) {
@@ -249,7 +257,7 @@ final class AmbientSparkleView extends View {
             drawThemeSheen(canvas, t);
         }
 
-        if (active && getWindowVisibility() == VISIBLE) {
+        if (active && getWindowVisibility() == VISIBLE && isShown()) {
             postInvalidateDelayed(70L);
         }
     }

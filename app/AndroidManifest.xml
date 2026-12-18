@@ -36,11 +36,13 @@
         <activity
             android:name="casper.ev.open.app.VehicleActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:screenOrientation="landscape"
             android:configChanges="screenSize|orientation|keyboardHidden"/>
         <activity
             android:name="casper.ev.open.app.YouTubeFallbackActivity"
             android:exported="false"
+            android:launchMode="singleTop"
             android:screenOrientation="landscape"
             android:configChanges="screenSize|orientation|keyboardHidden"/>
         <service

@@ -59,6 +59,22 @@ final class TelemetryTimelineView extends View {
     private final Path fillPath = new Path();
     private final Path linePath2 = new Path();
     private final RectF paneRect = new RectF();
+    private LinearGradient cachedSpdGrad;
+    private float cachedSpdTop = -1f;
+    private float cachedSpdBot = -1f;
+
+    private static final ThreadLocal<SimpleDateFormat> FMT_WITH_DATE = new ThreadLocal<SimpleDateFormat>() {
+        @Override
+        protected SimpleDateFormat initialValue() {
+            return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA);
+        }
+    };
+    private static final ThreadLocal<SimpleDateFormat> FMT_TIME_ONLY = new ThreadLocal<SimpleDateFormat>() {
+        @Override
+        protected SimpleDateFormat initialValue() {
+            return new SimpleDateFormat("HH:mm:ss", Locale.KOREA);
+        }
+    };
 
     TelemetryTimelineView(Context ctx) {
         super(ctx);
@@ -225,7 +241,7 @@ final class TelemetryTimelineView extends View {
     static String formatTimeLabel(DrivingLogStore.TelemetrySeries s, float relSec, boolean withDate) {
         if (s != null && s.startEpochMs > 0L) {
             long ms = s.startEpochMs + Math.round(relSec * 1000.0f);
-            SimpleDateFormat fmt = new SimpleDateFormat(withDate ? "MM-dd HH:mm:ss" : "HH:mm:ss", Locale.KOREA);
+            SimpleDateFormat fmt = withDate ? FMT_WITH_DATE.get() : FMT_TIME_ONLY.get();
             return fmt.format(new Date(ms));
         }
         return formatSec(relSec);
@@ -358,7 +374,12 @@ final class TelemetryTimelineView extends View {
         fillPath.lineTo(lastX, p1Bot);
         fillPath.lineTo(firstX, p1Bot);
         fillPath.close();
-        fillPaint.setShader(new LinearGradient(0, p1Top, 0, p1Bot, 0x5538BDF8, 0x0538BDF8, Shader.TileMode.CLAMP));
+        if (cachedSpdGrad == null || cachedSpdTop != p1Top || cachedSpdBot != p1Bot) {
+            cachedSpdTop = p1Top;
+            cachedSpdBot = p1Bot;
+            cachedSpdGrad = new LinearGradient(0, p1Top, 0, p1Bot, 0x5538BDF8, 0x0538BDF8, Shader.TileMode.CLAMP);
+        }
+        fillPaint.setShader(cachedSpdGrad);
         canvas.drawPath(fillPath, fillPaint);
         linePaint.setColor(0xFF38BDF8);
         canvas.drawPath(linePath, linePaint);

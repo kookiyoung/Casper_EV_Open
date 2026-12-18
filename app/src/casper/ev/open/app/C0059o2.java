@@ -28,6 +28,18 @@ final class C0059o2 extends Drawable {
     private int cachedH = -1;
     private int currentPage = 0;
     private int cachedPage = -1;
+    private final Rect offRect = new Rect();
+    private final Rect srcRect = new Rect();
+
+    void releaseCache() {
+        if (this.cachedBmp != null && !this.cachedBmp.isRecycled()) {
+            this.cachedBmp.recycle();
+        }
+        this.cachedBmp = null;
+        this.cachedW = -1;
+        this.cachedH = -1;
+        this.cachedPage = -1;
+    }
 
     void setPage(int page) {
         int p = Math.max(0, Math.min(8, page));
@@ -64,7 +76,8 @@ final class C0059o2 extends Drawable {
                 this.cachedH = bh;
                 this.cachedPage = this.currentPage;
                 Canvas off = new Canvas(this.cachedBmp);
-                renderBackground(off, new Rect(0, 0, bw, bh));
+                this.offRect.set(0, 0, bw, bh);
+                renderBackground(off, this.offRect);
             } catch (Throwable unused) {
                 this.cachedBmp = null;
                 renderBackground(canvas, bounds);
@@ -214,7 +227,8 @@ final class C0059o2 extends Drawable {
                         opts.inPreferredConfig = Bitmap.Config.RGB_565;
                         Bitmap pic = android.graphics.BitmapFactory.decodeStream(is, null, opts);
                         if (pic != null) {
-                            canvas.drawBitmap(pic, new Rect(0, 0, pic.getWidth(), pic.getHeight()), bounds, this.bmpPaint);
+                            this.srcRect.set(0, 0, pic.getWidth(), pic.getHeight());
+                            canvas.drawBitmap(pic, this.srcRect, bounds, this.bmpPaint);
                             pic.recycle();
                         }
                     } finally {

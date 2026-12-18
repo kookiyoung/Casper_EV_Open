@@ -51,7 +51,9 @@ class RunnableC0088x1 implements Runnable {
         VehicleActivity vehicleActivity10 = this.d;
         vehicleActivity10.S6 = true;
         VehicleActivity.r2("tabs built", vehicleActivity10.B2);
-        this.d.Z1(this.c);
+        int targetTab = this.d.pendingNewTab >= 0 ? this.d.pendingNewTab : this.c;
+        this.d.pendingNewTab = -1;
+        this.d.Z1(targetTab);
         if (this.d.b) {
             this.d.U1();
             VehicleActivity vehicleActivity11 = this.d;

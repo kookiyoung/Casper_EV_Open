@@ -550,6 +550,25 @@ public class VehicleActivity extends Activity {
 
     C0059o2 bgDrawable = null;
     AmbientSparkleView sparkleView = null;
+    int pendingNewTab = -1;
+
+    static boolean switchTabIfActive(final int tab) {
+        final VehicleActivity act = activeInstance;
+        if (act == null || tab < 0 || tab > 9) {
+            return false;
+        }
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (act.S6) {
+                    act.Z1(tab);
+                } else {
+                    act.pendingNewTab = tab;
+                }
+            }
+        });
+        return true;
+    }
     int lastSnapC = -1;
     int lastSnapSpd = -1;
     Map lastSnapMap = null;
@@ -7653,7 +7672,6 @@ public class VehicleActivity extends Activity {
         lpListCard.topMargin = n0(10.0f);
         root.addView(listCard, lpListCard);
 
-        refreshDrivingLogUi();
         return root;
     }
 
@@ -8459,6 +8477,38 @@ public class VehicleActivity extends Activity {
             }
         });
         G12.setOnClickListener(new S0(this));
+    }
+
+    @Override // android.app.Activity
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null) {
+            int tab = intent.getBooleanExtra("battery", false) ? 8 : intent.getIntExtra("tab", -1);
+            if (tab >= 0 && tab <= 9) {
+                if (this.S6) {
+                    Z1(tab);
+                } else {
+                    this.pendingNewTab = tab;
+                }
+            }
+        }
+    }
+
+    @Override // android.app.Activity
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= 20 && this.bgDrawable != null) {
+            this.bgDrawable.releaseCache();
+        }
+    }
+
+    @Override // android.app.Activity
+    public void onLowMemory() {
+        super.onLowMemory();
+        if (this.bgDrawable != null) {
+            this.bgDrawable.releaseCache();
+        }
     }
 
     @Override // android.app.Activity
