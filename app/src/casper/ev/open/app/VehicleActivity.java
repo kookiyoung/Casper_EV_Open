@@ -549,6 +549,7 @@ public class VehicleActivity extends Activity {
     }
 
     C0059o2 bgDrawable = null;
+    AmbientSparkleView sparkleView = null;
     int lastSnapC = -1;
     int lastSnapSpd = -1;
     Map lastSnapMap = null;
@@ -8242,6 +8243,8 @@ public class VehicleActivity extends Activity {
         C0059o2.sAssets = getAssets();
         this.bgDrawable = new C0059o2(casper.ev.open.app.M0.c, getResources().getDisplayMetrics().density);
         frameLayout.setBackgroundDrawable(this.bgDrawable);
+        this.sparkleView = new AmbientSparkleView(this, casper.ev.open.app.M0.c);
+        frameLayout.addView(this.sparkleView, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout linearLayout = new LinearLayout(this);
         linearLayout.setOrientation(1);
         frameLayout.addView(linearLayout, new FrameLayout.LayoutParams(-1, -1));
@@ -8409,6 +8412,9 @@ public class VehicleActivity extends Activity {
         View N0 = casper.ev.open.app.M0.isCardsLayout() ? N0() : casper.ev.open.app.M0.isSplitLayout() ? O0() : equals ? R0() : casper.ev.open.app.M0.c.equals("rivian") ? S0() : Q0();
         this.g = N0;
         linearLayout2.addView(N0, layoutParams);
+        if (OverlayDockService.isEnabled(this)) {
+            frameLayout.setPadding(n0(70.0f), 0, 0, 0);
+        }
         setContentView(frameLayout);
         if (getIntent() != null) {
             i2 = 0;
@@ -8457,6 +8463,9 @@ public class VehicleActivity extends Activity {
 
     @Override // android.app.Activity
     protected void onPause() {
+        if (this.sparkleView != null) {
+            this.sparkleView.setActive(false);
+        }
         OverlayDockService.setLauncherForeground(false);
         e0(false);
         this.b = false;
@@ -8469,6 +8478,9 @@ public class VehicleActivity extends Activity {
     @Override // android.app.Activity
     protected void onResume() {
         super.onResume();
+        if (this.sparkleView != null) {
+            this.sparkleView.setActive(true);
+        }
         OverlayDockService.setLauncherForeground(true);
         OverlayDockService.start(this);
         e0(true);

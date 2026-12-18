@@ -7,6 +7,8 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.CookieSyncManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -63,12 +65,30 @@ public class YouTubeFallbackActivity extends Activity {
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         webView = new WebView(this);
+        webView.setBackgroundColor(0xFF0F0F0F);
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
+        try {
+            CookieSyncManager.createInstance(this);
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            cm.setCookie("https://m.youtube.com", "PREF=f6=400; path=/; domain=.youtube.com");
+            CookieSyncManager.getInstance().sync();
+        } catch (Throwable ignored) {
+        }
         webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                try {
+                    view.loadUrl("javascript:(function(){try{document.documentElement.setAttribute('dark','');document.documentElement.style.backgroundColor='#0f0f0f';if(document.body){document.body.style.backgroundColor='#0f0f0f';document.body.style.color='#f1f1f1';}}catch(e){}})()");
+                } catch (Throwable ignored) {
+                }
+            }
+        });
         webView.loadUrl("https://m.youtube.com");
         root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
