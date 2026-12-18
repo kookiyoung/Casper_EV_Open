@@ -264,6 +264,102 @@ final class DrivingLogStore {
                 list.add(0, rec);
             }
             writeSessionsLocked(ctx, list);
+            enqueueSyncLocked(ctx, rec.id);
+        }
+    }
+
+    private static final String SYNC_QUEUE_NAME = "sync_queue.json";
+
+    private static List<String> loadSyncQueueLocked(Context ctx) {
+        List<String> ids = new ArrayList<String>();
+        File f = new File(logDir(ctx), SYNC_QUEUE_NAME);
+        if (!f.isFile()) return ids;
+        try {
+            byte[] buf = new byte[(int) Math.min(f.length(), 256 * 1024)];
+            FileInputStream fis = new FileInputStream(f);
+            int n = fis.read(buf);
+            fis.close();
+            if (n > 0) {
+                JSONArray arr = new JSONArray(new String(buf, 0, n, "UTF-8"));
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (id.length() > 0 && !ids.contains(id)) ids.add(id);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return ids;
+    }
+
+    private static void writeSyncQueueLocked(Context ctx, List<String> ids) {
+        File dir = logDir(ctx);
+        File tmp = new File(dir, SYNC_QUEUE_NAME + ".tmp");
+        File dst = new File(dir, SYNC_QUEUE_NAME);
+        try {
+            JSONArray arr = new JSONArray();
+            for (String id : ids) arr.put(id);
+            FileOutputStream fos = new FileOutputStream(tmp);
+            fos.write(arr.toString().getBytes("UTF-8"));
+            fos.close();
+            tmp.renameTo(dst);
+        } catch (Throwable ignored) {
+            tmp.delete();
+        }
+    }
+
+    private static void enqueueSyncLocked(Context ctx, String id) {
+        if (ctx == null || id == null || id.length() == 0) return;
+        List<String> ids = loadSyncQueueLocked(ctx);
+        if (!ids.contains(id)) {
+            ids.add(id);
+            writeSyncQueueLocked(ctx, ids);
+        }
+    }
+
+    static void flushSyncQueue(Context ctx, CloudSyncTransport transport, int maxBatch) {
+        if (ctx == null || transport == null || !transport.isConfigured(ctx)) {
+            return;
+        }
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(GoogleAppsScriptTransport.PREF, 0);
+        long now = System.currentTimeMillis();
+        if (now < sp.getLong("next_retry_ms", 0L)) {
+            return;
+        }
+        List<SessionRecord> batch = new ArrayList<SessionRecord>();
+        List<String> queuedIds;
+        synchronized (LOCK) {
+            queuedIds = loadSyncQueueLocked(ctx);
+            if (queuedIds.isEmpty()) return;
+            List<SessionRecord> all = loadSessions(ctx);
+            for (String qid : queuedIds) {
+                for (SessionRecord r : all) {
+                    if (qid.equals(r.id)) {
+                        batch.add(r);
+                        break;
+                    }
+                }
+                if (batch.size() >= Math.max(1, maxBatch)) break;
+            }
+            if (batch.isEmpty()) {
+                writeSyncQueueLocked(ctx, new ArrayList<String>());
+                return;
+            }
+        }
+
+        CloudSyncTransport.SyncResult res = transport.uploadBatch(ctx, batch);
+        if (res.ok) {
+            synchronized (LOCK) {
+                List<String> latest = loadSyncQueueLocked(ctx);
+                for (SessionRecord sent : batch) {
+                    latest.remove(sent.id);
+                }
+                writeSyncQueueLocked(ctx, latest);
+            }
+            sp.edit().putInt("fail_count", 0).putLong("next_retry_ms", 0L).apply();
+        } else {
+            int fails = Math.min(8, sp.getInt("fail_count", 0) + 1);
+            long backoffMs = Math.min(3600000L, 15000L * (1L << Math.min(fails, 6)));
+            sp.edit().putInt("fail_count", fails).putLong("next_retry_ms", now + backoffMs).apply();
         }
     }
 

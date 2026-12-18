@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <application
         android:theme="@android:style/Theme.Holo.NoActionBar.Fullscreen"
         android:label="Casper EV Open"
@@ -36,6 +38,22 @@
             android:exported="true"
             android:screenOrientation="landscape"
             android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <activity
+            android:name="casper.ev.open.app.YouTubeFallbackActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <service
+            android:name="casper.ev.open.app.OverlayDockService"
+            android:exported="false"/>
+        <service
+            android:name="casper.ev.open.app.MediaRemoteService"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
         <receiver
             android:name="casper.ev.open.app.NowPlayingReceiver"
             android:exported="true">

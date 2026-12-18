@@ -8457,6 +8457,7 @@ public class VehicleActivity extends Activity {
 
     @Override // android.app.Activity
     protected void onPause() {
+        OverlayDockService.setLauncherForeground(false);
         e0(false);
         this.b = false;
         activeInstance = null;
@@ -8468,6 +8469,8 @@ public class VehicleActivity extends Activity {
     @Override // android.app.Activity
     protected void onResume() {
         super.onResume();
+        OverlayDockService.setLauncherForeground(true);
+        OverlayDockService.start(this);
         e0(true);
         if (!A7) {
             try {

@@ -36,6 +36,9 @@ public class MoodBoot extends BroadcastReceiver {
         if (DrivingLogService.isEnabled(context)) {
             DrivingLogService.start(context);
         }
+        if (OverlayDockService.isEnabled(context)) {
+            OverlayDockService.start(context);
+        }
         if ("android.intent.action.BOOT_COMPLETED".equals(intent.getAction())) {
             r.v(context);
         }

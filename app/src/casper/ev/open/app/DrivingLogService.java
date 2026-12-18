@@ -43,6 +43,8 @@ public class DrivingLogService extends Service {
     private int bufferedRows = 0;
     private long idleSinceMs = 0L;
     private long lastFullPollMs = 0L;
+    private final CloudSyncTransport cloudTransport = new GoogleAppsScriptTransport();
+    private long lastSyncCheckMs = 0L;
     private double lastTripKm = 0.0;
     private double lastUsedKwh = 0.0;
     private double lastRegenKwh = 0.0;
@@ -241,6 +243,10 @@ public class DrivingLogService extends Service {
 
         boolean drivingNow = evRdy || spd > 0 || (activeTrip != null);
         if (!drivingNow) {
+            if (nowMono - lastSyncCheckMs >= 15000L) {
+                lastSyncCheckMs = nowMono;
+                DrivingLogStore.flushSyncQueue(this, cloudTransport, 5);
+            }
             return 3000L; // Idle backoff: zero bus load when parked
         }
 
