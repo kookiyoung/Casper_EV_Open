@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="175"
-    android:versionName="1.0"
+    android:versionCode="180"
+    android:versionName="1.1"
     package="casper.ev.open.app">
     <uses-sdk
         android:minSdkVersion="19"
