@@ -2431,6 +2431,19 @@ public class StatusActivity extends Activity {
         linearLayout6.addView(i13);
         linearLayout6.addView(this.u);
         linearLayout5.addView(linearLayout6, s(true));
+        Button hudOpenBtn = r("열기");
+        g1(hudOpenBtn, 1);
+        hudOpenBtn.setTextSize(2, 18.0f);
+        linearLayout5.addView(j1("S9 HUD 테스트 · 설정", "실시간 송신 모니터 · 시뮬레이터 · hud.conf", hudOpenBtn, 100, 44), s(true));
+        hudOpenBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    StatusActivity.this.startActivity(new Intent(StatusActivity.this, HudTestActivity.class));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
         b1.setOnClickListener(new ViewOnClickListenerC0081v0(this));
         this.h.setOnClickListener(new ViewOnClickListenerC0084w0(this));
         this.K.setOnClickListener(new ViewOnClickListenerC0087x0(this));
@@ -2532,6 +2545,12 @@ public class StatusActivity extends Activity {
         this.o0 = p0("/proc/sys/kernel/random/boot_id");
         if (AmbientService.a(this)) {
             AmbientService.b(this);
+        }
+        try {
+            if (HudBridgeService.isEnabled(this)) {
+                HudBridgeService.start(this);
+            }
+        } catch (Throwable ignored) {
         }
         FrameLayout frameLayout = new FrameLayout(this);
         this.b = frameLayout;

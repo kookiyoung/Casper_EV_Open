@@ -14,7 +14,7 @@ final class BinderC0005c0 extends Binder {
     protected boolean onTransact(int i, Parcel parcel, Parcel parcel2, int i2) {
         long clearCallingIdentity;
         String sb;
-        if (i != 1 && i != 2 && i != 3 && i != 4 && i != 5 && i != 6 && i != 7 && i != 8 && i != 9 && i != 10) {
+        if (i != 1 && i != 2 && i != 3 && i != 4 && i != 5 && i != 6 && i != 7 && i != 8 && i != 9 && i != 10 && i != 11) {
             try {
                 return super.onTransact(i, parcel, parcel2, i2);
             } catch (Throwable unused) {
@@ -67,7 +67,7 @@ final class BinderC0005c0 extends Binder {
         if (i != 8) {
             clearCallingIdentity = Binder.clearCallingIdentity();
             try {
-                sb = i == 1 ? Entry.x() : i == 2 ? Entry.b() : i == 5 ? u0.c() : i == 6 ? u0.d() : i == 9 ? Entry.xFast() : Entry.r();
+                sb = i == 1 ? Entry.x() : i == 2 ? Entry.b() : i == 5 ? u0.c() : i == 6 ? u0.d() : i == 9 ? Entry.xFast() : i == 11 ? Entry.xHud() : Entry.r();
             } catch (Throwable th) {
                 sb = "error: " + th.getClass().getSimpleName();
             } finally {

@@ -1,0 +1,445 @@
+package casper.ev.open.app;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
+
+/**
+ * Admin-only S9 HUD live monitor, hud.conf editor, and simulation preset screen.
+ * - Suppresses soft keyboard auto-popup (SOFT_INPUT_STATE_ALWAYS_HIDDEN).
+ * - Reserves left margin (dp(72)) for the persistent floating dock.
+ */
+public class HudTestActivity extends Activity {
+
+    private static final String SIM_LANES_4 =
+            "[{\"dirs\":[\"LEFT\"],\"rec\":true},{\"dirs\":[\"LEFT\",\"STRAIGHT\"],\"rec\":true},"
+                    + "{\"dirs\":[\"STRAIGHT\"],\"rec\":false},{\"dirs\":[\"RIGHT\"],\"rec\":false}]";
+
+    private float density = 1.0f;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private TextView liveTv;
+    private TextView simStatusTv;
+    private EditText hostEt;
+    private EditText udpPortEt;
+    private EditText tcpPortEt;
+    private EditText hzEt;
+    private Button enabledBtn;
+    private Button transportBtn;
+    private boolean cfgEnabled = true;
+    private String cfgTransport = "http";
+    private byte[] cachedSimArt;
+
+    private final Runnable refreshTask = new Runnable() {
+        @Override
+        public void run() {
+            updateLiveView();
+            uiHandler.postDelayed(this, 500L);
+        }
+    };
+
+    private int dp(float v) {
+        return Math.round(v * density);
+    }
+
+    private GradientDrawable boxBg(int fill, int stroke, int radDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fill);
+        gd.setCornerRadius(dp(radDp));
+        if (stroke != 0) {
+            gd.setStroke(Math.max(1, dp(1)), stroke);
+        }
+        return gd;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        density = getResources().getDisplayMetrics().density;
+
+        HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(this);
+        cfgEnabled = snap.enabled;
+        cfgTransport = "tcp".equalsIgnoreCase(snap.transport) ? "tcp" : "http";
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF0A0F1A);
+        root.setPadding(dp(72), dp(14), dp(18), dp(14));
+        root.setFocusableInTouchMode(true);
+
+        // Header
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText("S9 HUD 테스트 · 설정 (관리자 전용)");
+        title.setTextColor(0xFFF8FAFC);
+        title.setTextSize(18.0f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        Button closeBtn = makeBtn("닫기", 0xFF334155, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(84), dp(36)));
+        root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 2-column body
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
+        bodyLp.topMargin = dp(10);
+
+        // Left column: live monitor + hud.conf editor
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setPadding(dp(12), dp(10), dp(12), dp(10));
+        left.setBackgroundDrawable(boxBg(0xFF111827, 0xFF1E3A5F, 12));
+
+        TextView liveHdr = makeSectionTitle("실시간 송신 모니터");
+        left.addView(liveHdr);
+
+        liveTv = new TextView(this);
+        liveTv.setTextColor(0xFFE2E8F0);
+        liveTv.setTextSize(12.0f);
+        liveTv.setLineSpacing(dp(2), 1.0f);
+        LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        liveLp.topMargin = dp(4);
+        left.addView(liveTv, liveLp);
+
+        TextView confHdr = makeSectionTitle("hud.conf 설정 (5초 자동 리로드)");
+        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chLp.topMargin = dp(10);
+        left.addView(confHdr, chLp);
+
+        ScrollView confScroll = new ScrollView(this);
+        LinearLayout confBox = new LinearLayout(this);
+        confBox.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout toggleRow = new LinearLayout(this);
+        toggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        enabledBtn = makeBtn("", 0xFF065F46, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgEnabled = !cfgEnabled;
+                updateToggleLabels();
+            }
+        });
+        transportBtn = makeBtn("", 0xFF1E3A5F, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgTransport = "http".equals(cfgTransport) ? "tcp" : "http";
+                updateToggleLabels();
+            }
+        });
+        updateToggleLabels();
+        toggleRow.addView(enabledBtn, new LinearLayout.LayoutParams(0, dp(34), 1.0f));
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(0, dp(34), 1.0f);
+        trLp.leftMargin = dp(8);
+        toggleRow.addView(transportBtn, trLp);
+        confBox.addView(toggleRow, marginTop(6));
+
+        hostEt = addLabeledInput(confBox, "Host (auto 또는 S9 IP)", snap.configHost, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout portRow = new LinearLayout(this);
+        portRow.setOrientation(LinearLayout.HORIZONTAL);
+        udpPortEt = makeEditText(String.valueOf(snap.udpPort), InputType.TYPE_CLASS_NUMBER);
+        tcpPortEt = makeEditText(String.valueOf(snap.tcpPort), InputType.TYPE_CLASS_NUMBER);
+        hzEt = makeEditText(String.valueOf(snap.hz), InputType.TYPE_CLASS_NUMBER);
+        portRow.addView(wrapSmallField("UDP", udpPortEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        LinearLayout.LayoutParams p2Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        p2Lp.leftMargin = dp(6);
+        portRow.addView(wrapSmallField("TCP/HTTP", tcpPortEt), p2Lp);
+        LinearLayout.LayoutParams p3Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
+        p3Lp.leftMargin = dp(6);
+        portRow.addView(wrapSmallField("Hz(10-20)", hzEt), p3Lp);
+        confBox.addView(portRow, marginTop(6));
+
+        Button saveBtn = makeBtn("저장 및 즉시 적용", 0xFF2563EB, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveConf();
+            }
+        });
+        confBox.addView(saveBtn, marginTopHeight(8, dp(38)));
+        confScroll.addView(confBox);
+        left.addView(confScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+        body.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.50f));
+
+        // Right column: simulation presets
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setPadding(dp(12), dp(10), dp(12), dp(10));
+        right.setBackgroundDrawable(boxBg(0xFF111827, 0xFF1E3A5F, 12));
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.50f);
+        rLp.leftMargin = dp(12);
+
+        right.addView(makeSectionTitle("시뮬레이션 프리셋 (S9 수신 검증)"));
+
+        ScrollView simScroll = new ScrollView(this);
+        LinearLayout simBox = new LinearLayout(this);
+        simBox.setOrientation(LinearLayout.VERTICAL);
+
+        simBox.addView(makeBtn("72 km/h · 우회전 150m", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 72, "RIGHT", 150, 0, 0, false, "");
+                setStatus("전송됨: 72 km/h, RIGHT 150m");
+            }
+        }), marginTopHeight(6, dp(38)));
+
+        simBox.addView(makeBtn("과속카메라 50 km/h · 구간단속 300m", 0xFFB45309, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 56, "STRAIGHT", 400, 50, 300, true, "");
+                setStatus("전송됨: 과속카메라 50 km/h, 구간단속 300m");
+            }
+        }), marginTopHeight(6, dp(38)));
+
+        simBox.addView(makeBtn("4차로 안내 (좌 / 좌+직 추천)", 0xFF1D4ED8, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 60, "LEFT", 120, 60, 250, false, SIM_LANES_4);
+                setStatus("전송됨: 4차로 안내 + LEFT 120m");
+            }
+        }), marginTopHeight(6, dp(38)));
+
+        simBox.addView(makeBtn("정차 초기화 (0 km/h · NONE)", 0xFF334155, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 0, "NONE", 0, 0, 0, false, "");
+                setStatus("전송됨: 정차 초기화");
+            }
+        }), marginTopHeight(6, dp(38)));
+
+        simBox.addView(makeBtn("미디어 전송 (160x160 아트 포함)", 0xFF065F46, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.sendSimulationMedia(HudTestActivity.this, "강변북로 Night Run", "Casper EV Audio", getSimArt(), true);
+                setStatus("미디어 전송 요청됨 (앨범아트 포함)");
+            }
+        }), marginTopHeight(8, dp(38)));
+
+        simBox.addView(makeBtn("동일 곡 재전송 (LRU 캐시 히트 테스트)", 0xFF047857, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.sendSimulationMedia(HudTestActivity.this, "강변북로 Night Run", "Casper EV Audio", getSimArt(), false);
+                setStatus("동일 곡 재전송 요청됨 (캐시 히트 시 art_b64 생략)");
+            }
+        }), marginTopHeight(6, dp(38)));
+
+        simBox.addView(makeBtn("LRU 미디어 캐시 초기화", 0xFF7F1D1D, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.clearMediaCache();
+                setStatus("발신 측 64곡 LRU 캐시 초기화 완료");
+            }
+        }), marginTopHeight(6, dp(38)));
+
+        simStatusTv = new TextView(this);
+        simStatusTv.setText("대기 중");
+        simStatusTv.setTextColor(0xFF93C5FD);
+        simStatusTv.setTextSize(12.0f);
+        simStatusTv.setPadding(dp(10), dp(8), dp(10), dp(8));
+        simStatusTv.setBackgroundDrawable(boxBg(0xFF0B1220, 0xFF334155, 8));
+        simBox.addView(simStatusTv, marginTop(8));
+
+        simScroll.addView(simBox);
+        right.addView(simScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        body.addView(right, rLp);
+
+        root.addView(body, bodyLp);
+        setContentView(root);
+        updateLiveView();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        HudBridgeService.start(this);
+        uiHandler.removeCallbacks(refreshTask);
+        uiHandler.post(refreshTask);
+    }
+
+    @Override
+    protected void onPause() {
+        uiHandler.removeCallbacks(refreshTask);
+        super.onPause();
+    }
+
+    private void updateToggleLabels() {
+        if (enabledBtn != null) {
+            enabledBtn.setText(cfgEnabled ? "송신: ON" : "송신: OFF");
+            enabledBtn.setBackgroundDrawable(boxBg(cfgEnabled ? 0xFF065F46 : 0xFF475569, 0x44FFFFFF, 8));
+        }
+        if (transportBtn != null) {
+            transportBtn.setText("전송 방식: " + ("tcp".equals(cfgTransport) ? "TCP" : "HTTP"));
+        }
+    }
+
+    private void saveConf() {
+        String host = hostEt.getText().toString().trim();
+        int udp = parseEt(udpPortEt, HudSender.DEFAULT_UDP_PORT);
+        int tcp = parseEt(tcpPortEt, HudSender.DEFAULT_TCP_PORT);
+        int hz = parseEt(hzEt, HudSender.DEFAULT_HZ);
+        boolean ok = HudBridgeService.saveConfig(this, cfgEnabled, host, udp, tcp, hz, cfgTransport);
+        if (ok) {
+            if (cfgEnabled) {
+                HudBridgeService.start(this);
+            }
+            setStatus("hud.conf 저장 및 적용 완료");
+        } else {
+            setStatus("hud.conf 저장 실패");
+        }
+        updateLiveView();
+    }
+
+    private void updateLiveView() {
+        if (liveTv == null) {
+            return;
+        }
+        HudBridgeService.LiveSnapshot s = HudBridgeService.getLiveSnapshot(this);
+        String laneInfo = (s.lanesJson != null && s.lanesJson.length() > 2) ? s.lanesJson : "(없음)";
+        String target = (s.resolvedHost != null && s.resolvedHost.length() > 0) ? s.resolvedHost : "(미탐색)";
+        liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF")
+                + "\n대상: " + target + "  (설정: " + s.configHost + ")"
+                + "\n포트: UDP " + s.udpPort + " / " + s.transport.toUpperCase() + " " + s.tcpPort + "  ·  " + s.hz + "Hz"
+                + "\nTX: " + s.txCount + "건 (seq=" + s.seq + ", err=" + s.txErrors + ")"
+                + "\n속도: " + s.speedKmh + " km/h  ·  소스: " + s.activeSource
+                + "\nTBT: " + s.dir + " / " + s.distM + " m"
+                + "\n카메라: " + s.camLimit + " km/h / " + s.camDistM + " m" + (s.camSection ? " [구간]" : "")
+                + "\n차로: " + (laneInfo.length() > 54 ? laneInfo.substring(0, 54) + "..." : laneInfo)
+                + "\n미디어: " + s.mediaStatus + " (LRU " + s.lruCount + "/64)");
+    }
+
+    private void setStatus(String msg) {
+        if (simStatusTv != null) {
+            simStatusTv.setText(msg);
+        }
+    }
+
+    private byte[] getSimArt() {
+        if (cachedSimArt != null) {
+            return cachedSimArt;
+        }
+        Bitmap bmp = null;
+        try {
+            bmp = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            c.drawColor(0xFF0F172A);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(0xFF38BDF8);
+            c.drawCircle(80f, 80f, 54f, p);
+            p.setColor(0xFF0A0F1A);
+            c.drawCircle(80f, 80f, 22f, p);
+            p.setColor(0xFFF8FAFC);
+            p.setTextSize(18f);
+            p.setTextAlign(Paint.Align.CENTER);
+            c.drawText("EV", 80f, 86f, p);
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(2048);
+            bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos);
+            cachedSimArt = baos.toByteArray();
+        } catch (Throwable ignored) {
+        } finally {
+            if (bmp != null && !bmp.isRecycled()) {
+                bmp.recycle();
+            }
+        }
+        return cachedSimArt;
+    }
+
+    private TextView makeSectionTitle(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(0xFF38BDF8);
+        tv.setTextSize(13.0f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        return tv;
+    }
+
+    private Button makeBtn(String text, int bg, int fg, View.OnClickListener onClick) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(fg);
+        b.setTextSize(12.0f);
+        b.setAllCaps(false);
+        b.setBackgroundDrawable(boxBg(bg, 0x33FFFFFF, 8));
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setOnClickListener(onClick);
+        return b;
+    }
+
+    private EditText makeEditText(String val, int inputType) {
+        EditText et = new EditText(this);
+        et.setText(val);
+        et.setTextColor(0xFFF8FAFC);
+        et.setTextSize(12.0f);
+        et.setInputType(inputType);
+        et.setSingleLine(true);
+        et.setPadding(dp(8), dp(4), dp(8), dp(4));
+        et.setBackgroundDrawable(boxBg(0xFF0B1220, 0xFF334155, 6));
+        return et;
+    }
+
+    private EditText addLabeledInput(LinearLayout parent, String label, String val, int inputType) {
+        EditText et = makeEditText(val, inputType);
+        parent.addView(wrapSmallField(label, et), marginTop(6));
+        return et;
+    }
+
+    private LinearLayout wrapSmallField(String label, EditText et) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(0xFF94A3B8);
+        tv.setTextSize(10.5f);
+        box.addView(tv);
+        box.addView(et, marginTopHeight(2, dp(34)));
+        return box;
+    }
+
+    private LinearLayout.LayoutParams marginTop(int topDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(topDp);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams marginTopHeight(int topDp, int heightPx) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, heightPx);
+        lp.topMargin = dp(topDp);
+        return lp;
+    }
+
+    private static int parseEt(EditText et, int fallback) {
+        try {
+            return Integer.parseInt(et.getText().toString().trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+}

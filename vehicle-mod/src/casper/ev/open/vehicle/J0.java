@@ -1,6 +1,8 @@
 package casper.ev.open.vehicle;
 
 import android.os.Binder;
+import android.os.SystemClock;
+import android.util.Log;
 import hmgapi.hook.MethodHook;
 import java.io.File;
 import java.io.FileInputStream;
@@ -24,8 +26,17 @@ final class J0 {
     static Method e;
     static FileOutputStream f;
     static long g;
-    static final String[] d = {"updateNavigation", "updateTP", "updateNaviWarnDist", "requestBTClearTP"};
+    static final String[] d = {"updateNavigation", "updateTP", "updateNaviWarnDist", "requestBTClearTP", "updateLaneInfo"};
     static final Map<Integer, String> h = new HashMap();
+    static volatile String hudTbtDir = "NONE";
+    static volatile int hudTbtDistM = 0;
+    static volatile long hudTbtMs = 0L;
+    static volatile int hudCamDistM = 0;
+    static volatile int hudCamLimit = 0;
+    static volatile boolean hudCamSection = false;
+    static volatile long hudCamMs = 0L;
+    static volatile String hudLanesJson = "";
+    static volatile long hudLanesMs = 0L;
 
     private J0() {
     }
@@ -212,5 +223,390 @@ final class J0 {
                 throw th;
             }
         }
+    }
+
+    static String decodeClusterLaneDir(int code) {
+        switch (code) {
+            case 1:
+                return "STRAIGHT";
+            case 2:
+                return "SLIGHT_RIGHT";
+            case 3:
+            case 4:
+                return "RIGHT";
+            case 5:
+                return "UTURN";
+            case 6:
+            case 7:
+                return "LEFT";
+            case 8:
+                return "SLIGHT_LEFT";
+            default:
+                return null;
+        }
+    }
+
+    public static String decodeClusterLaneFrame(byte[] frame) {
+        if (frame == null || frame.length < 43 || frame[0] != (byte) 0xF1) {
+            return "";
+        }
+        int count = frame[1] & 0xFF;
+        if (count <= 0 || count > 8) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(128);
+        int validLanes = 0;
+        for (int i = 0; i < count; i++) {
+            int recCode = frame[3 + i] & 0xFF;
+            int d0 = frame[19 + (i * 3)] & 0xFF;
+            int d1 = frame[19 + (i * 3) + 1] & 0xFF;
+            int d2 = frame[19 + (i * 3) + 2] & 0xFF;
+            boolean rec = recCode != 0;
+            int[] codes = {recCode, d0, d1, d2};
+            String[] dirs = new String[4];
+            int dirCount = 0;
+            for (int c = 0; c < codes.length && dirCount < 4; c++) {
+                if (codes[c] <= 0) {
+                    continue;
+                }
+                String mapped = decodeClusterLaneDir(codes[c]);
+                if (mapped == null) {
+                    continue;
+                }
+                boolean dup = false;
+                for (int k = 0; k < dirCount; k++) {
+                    if (mapped.equals(dirs[k])) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    dirs[dirCount++] = mapped;
+                }
+            }
+            if (dirCount > 0) {
+                if (validLanes == 0) {
+                    out.append('[');
+                } else {
+                    out.append(',');
+                }
+                out.append("{\"dirs\":[");
+                for (int k = 0; k < dirCount; k++) {
+                    if (k > 0) {
+                        out.append(',');
+                    }
+                    out.append('"').append(dirs[k]).append('"');
+                }
+                out.append("],\"rec\":").append(rec).append('}');
+                validLanes++;
+            }
+        }
+        if (validLanes == 0) {
+            return "";
+        }
+        out.append(']');
+        return out.toString();
+    }
+
+    static String mapClusterDisplayType(int displayType) {
+        if (displayType == 3) {
+            return "DEST";
+        }
+        if (displayType == 8) {
+            return "NONE";
+        }
+        if (displayType >= 32 && displayType <= 63) {
+            return "ROUNDABOUT";
+        }
+        switch (displayType) {
+            case 64:
+            case 65:
+            case 160:
+            case 163:
+                return "STRAIGHT";
+            case 66:
+            case 161:
+            case 164:
+            case 173:
+                return "SLIGHT_RIGHT";
+            case 67:
+                return "RIGHT";
+            case 68:
+                return "SHARP_RIGHT";
+            case 69:
+                return "SHARP_LEFT";
+            case 70:
+                return "LEFT";
+            case 71:
+            case 162:
+            case 165:
+            case 174:
+                return "SLIGHT_LEFT";
+            case 72:
+                return "UTURN_LEFT";
+            case 73:
+                return "UTURN_RIGHT";
+            default:
+                return null;
+        }
+    }
+
+    static int convertDistToMeters(double dist, int unit) {
+        if (dist <= 0.0 || Double.isNaN(dist) || Double.isInfinite(dist)) {
+            return 0;
+        }
+        double meters;
+        switch (unit) {
+            case 1:
+                meters = dist * 1000.0;
+                break;
+            case 2:
+                meters = dist * 1609.0;
+                break;
+            case 3:
+                meters = dist * 0.3048;
+                break;
+            case 4:
+                meters = dist * 0.9144;
+                break;
+            default:
+                meters = dist;
+                break;
+        }
+        return (int) Math.max(0L, Math.min(999999L, Math.round(meters)));
+    }
+
+    static void captureHud(String methodName, Object[] args) {
+        if (methodName == null) {
+            return;
+        }
+        if (methodName.startsWith("updateNaviWarnDist")) {
+            captureWarnDist(args);
+            return;
+        }
+        String caller = a();
+        if (caller != null && caller.indexOf("com.google.android.projection.sink") >= 0) {
+            return;
+        }
+        if (methodName.startsWith("requestBTClearTP")) {
+            hudTbtDir = "NONE";
+            hudTbtDistM = 0;
+            hudTbtMs = 0L;
+            hudLanesJson = "";
+            hudLanesMs = 0L;
+        } else if (methodName.startsWith("updateLaneInfo")) {
+            captureLaneInfo(args);
+        } else if (methodName.startsWith("updateNavigation") || methodName.startsWith("updateTP")) {
+            captureNavTbt(methodName, args);
+        }
+    }
+
+    static void captureLaneInfo(Object[] args) {
+        if (args == null || args.length == 0) {
+            return;
+        }
+        byte[] frame = null;
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
+            if (arg instanceof byte[]) {
+                frame = (byte[]) arg;
+                break;
+            }
+        }
+        if (frame == null) {
+            for (int i = 0; i < args.length && frame == null; i++) {
+                Object arg = args[i];
+                if (arg == null || arg instanceof Number || arg instanceof String || arg instanceof Boolean) {
+                    continue;
+                }
+                for (Class<?> cls = arg.getClass(); cls != null && cls != Object.class && frame == null; cls = cls.getSuperclass()) {
+                    for (Field field : cls.getDeclaredFields()) {
+                        if (Modifier.isStatic(field.getModifiers()) || field.getType() != byte[].class) {
+                            continue;
+                        }
+                        try {
+                            field.setAccessible(true);
+                            byte[] candidate = (byte[]) field.get(arg);
+                            if (candidate != null && candidate.length >= 43 && candidate[0] == (byte) 0xF1) {
+                                frame = candidate;
+                                break;
+                            }
+                        } catch (Throwable unused) {
+                        }
+                    }
+                }
+            }
+        }
+        if (frame == null) {
+            return;
+        }
+        String json = decodeClusterLaneFrame(frame);
+        long now = SystemClock.elapsedRealtime();
+        boolean changed = !json.equals(hudLanesJson);
+        hudLanesJson = json;
+        hudLanesMs = json.length() > 0 ? now : 0L;
+        if (changed && json.length() > 0) {
+            try {
+                Log.i("CasperHUD-Stock", "Stock lane guidance: " + json);
+            } catch (Throwable unused) {
+            }
+        }
+    }
+
+    static Object readNamedField(Object obj, String[] names) {
+        if (obj == null) {
+            return null;
+        }
+        for (Class<?> cls = obj.getClass(); cls != null && cls != Object.class; cls = cls.getSuperclass()) {
+            for (Field field : cls.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                String fn = field.getName().toLowerCase(Locale.US);
+                for (int i = 0; i < names.length; i++) {
+                    if (fn.equals(names[i]) || fn.contains(names[i])) {
+                        try {
+                            field.setAccessible(true);
+                            return field.get(obj);
+                        } catch (Throwable unused) {
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    static void captureNavTbt(String methodName, Object[] args) {
+        if (args == null || args.length == 0) {
+            return;
+        }
+        int displayType = -1;
+        double distVal = -1.0;
+        int unitVal = 0;
+        if (args[0] instanceof Number) {
+            displayType = ((Number) args[0]).intValue();
+            if (args.length >= 4 && args[3] instanceof Number) {
+                distVal = ((Number) args[3]).doubleValue();
+            } else if (args.length >= 2 && args[1] instanceof Number) {
+                distVal = ((Number) args[1]).doubleValue();
+            }
+            if (args.length >= 7 && args[6] instanceof Number) {
+                unitVal = ((Number) args[6]).intValue();
+            } else if (args.length >= 3 && args[2] instanceof Number) {
+                unitVal = ((Number) args[2]).intValue();
+            }
+        } else {
+            Object obj = args[0];
+            if (obj != null && !(obj instanceof String) && !(obj instanceof Boolean) && !(obj instanceof byte[])) {
+                Object tObj = readNamedField(obj, new String[]{"displaytype", "tbttype", "type"});
+                if (tObj instanceof Number) {
+                    displayType = ((Number) tObj).intValue();
+                }
+                Object dObj = readNamedField(obj, new String[]{"distance", "dist"});
+                if (dObj instanceof Number) {
+                    distVal = ((Number) dObj).doubleValue();
+                }
+                Object uObj = readNamedField(obj, new String[]{"distunit", "unit"});
+                if (uObj instanceof Number) {
+                    unitVal = ((Number) uObj).intValue();
+                }
+            }
+        }
+        if (displayType < 0) {
+            return;
+        }
+        String mapped = mapClusterDisplayType(displayType);
+        if (mapped == null) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if ("NONE".equals(mapped)) {
+            hudTbtDir = "NONE";
+            hudTbtDistM = 0;
+            hudTbtMs = 0L;
+            return;
+        }
+        hudTbtDir = mapped;
+        if (distVal >= 0.0) {
+            hudTbtDistM = convertDistToMeters(distVal, unitVal);
+        }
+        hudTbtMs = now;
+    }
+
+    static void captureWarnDist(Object[] args) {
+        if (args == null || args.length == 0) {
+            return;
+        }
+        int distM = -1;
+        int limit = -1;
+        boolean section = false;
+        boolean hasSection = false;
+        if (args[0] instanceof Number) {
+            distM = Math.max(0, ((Number) args[0]).intValue());
+            if (args.length >= 2 && args[1] instanceof Number) {
+                int v1 = ((Number) args[1]).intValue();
+                if (v1 >= 20 && v1 <= 150) {
+                    limit = v1;
+                }
+            }
+            if (args.length >= 3 && args[2] instanceof Boolean) {
+                section = ((Boolean) args[2]).booleanValue();
+                hasSection = true;
+            }
+        } else {
+            Object obj = args[0];
+            if (obj != null && !(obj instanceof String) && !(obj instanceof Boolean) && !(obj instanceof byte[])) {
+                Object dObj = readNamedField(obj, new String[]{"warndist", "distance", "dist"});
+                if (dObj instanceof Number) {
+                    distM = Math.max(0, ((Number) dObj).intValue());
+                }
+                Object lObj = readNamedField(obj, new String[]{"speedlimit", "limit"});
+                if (lObj instanceof Number) {
+                    int lv = ((Number) lObj).intValue();
+                    if (lv >= 20 && lv <= 150) {
+                        limit = lv;
+                    }
+                }
+                Object sObj = readNamedField(obj, new String[]{"issection", "section"});
+                if (sObj instanceof Boolean) {
+                    section = ((Boolean) sObj).booleanValue();
+                    hasSection = true;
+                } else if (sObj instanceof Number) {
+                    section = ((Number) sObj).intValue() != 0;
+                    hasSection = true;
+                }
+            }
+        }
+        if (distM < 0 && limit < 0 && !hasSection) {
+            return;
+        }
+        if (distM >= 0) {
+            hudCamDistM = distM;
+        }
+        if (limit > 0) {
+            hudCamLimit = limit;
+        }
+        if (hasSection) {
+            hudCamSection = section;
+        }
+        hudCamMs = SystemClock.elapsedRealtime();
+    }
+
+    static void appendHudKv(StringBuilder sb) {
+        long now = SystemClock.elapsedRealtime();
+        long tbtMs = hudTbtMs;
+        long camMs = hudCamMs;
+        long laneMs = hudLanesMs;
+        String lanes = hudLanesJson;
+        sb.append("tbtDir=").append(hudTbtDir != null ? hudTbtDir : "NONE").append('\n');
+        sb.append("tbtDistM=").append(hudTbtDistM).append('\n');
+        sb.append("tbtAgeMs=").append(tbtMs > 0L ? Math.max(0L, now - tbtMs) : -1L).append('\n');
+        sb.append("camDistM=").append(hudCamDistM).append('\n');
+        sb.append("camLimit=").append(hudCamLimit).append('\n');
+        sb.append("camSection=").append(hudCamSection ? 1 : 0).append('\n');
+        sb.append("camAgeMs=").append(camMs > 0L ? Math.max(0L, now - camMs) : -1L).append('\n');
+        sb.append("lanesJson=").append(lanes != null ? lanes : "").append('\n');
+        sb.append("lanesAgeMs=").append(laneMs > 0L ? Math.max(0L, now - laneMs) : -1L).append('\n');
     }
 }

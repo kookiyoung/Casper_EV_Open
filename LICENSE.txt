@@ -1,4 +1,4 @@
-Casper EV Open 1.1 - 라이선스와 출처
+Casper EV Open 1.21 - 라이선스와 출처
 
 Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 비공식 오픈소스 빌드입니다.
 라이선스 원문: https://www.gnu.org/licenses/agpl-3.0.txt

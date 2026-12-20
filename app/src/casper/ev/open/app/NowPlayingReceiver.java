@@ -60,5 +60,9 @@ public class NowPlayingReceiver extends BroadcastReceiver {
         }
         edit.apply();
         VehicleActivity.onNowPlayingPush();
+        try {
+            HudBridgeService.onNowPlaying(context, intent.getStringExtra("title"), intent.getStringExtra("artist"), byteArrayExtra);
+        } catch (Throwable ignored) {
+        }
     }
 }

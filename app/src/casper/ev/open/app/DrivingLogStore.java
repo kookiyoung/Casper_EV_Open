@@ -908,7 +908,7 @@ final class DrivingLogStore {
             }
             conn.setConnectTimeout(2500);
             conn.setReadTimeout(2500);
-            conn.setRequestProperty("User-Agent", "CasperEVOpen/1.1");
+            conn.setRequestProperty("User-Agent", "CasperEVOpen/1.21");
             if (conn.getResponseCode() == 200) {
                 InputStream is = conn.getInputStream();
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();

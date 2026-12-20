@@ -1136,6 +1136,37 @@ public final class Entry extends ModEntry {
         }
     }
 
+    static String xHud() {
+        StringBuilder sb = new StringBuilder(256);
+        try {
+            J0.appendHudKv(sb);
+        } catch (Throwable unused) {
+        }
+        long currentTimeMillis = System.currentTimeMillis();
+        String str = I;
+        if (str != null) {
+            int start = 0;
+            int len = str.length();
+            while (start < len) {
+                int nl = str.indexOf('\n', start);
+                int end = nl < 0 ? len : nl;
+                if (str.regionMatches(start, "spdLimit=", 0, 9)
+                        || str.regionMatches(start, "warnZone=", 0, 9)
+                        || str.regionMatches(start, "overspeed=", 0, 10)) {
+                    sb.append(str, start, end).append('\n');
+                }
+                if (nl < 0) {
+                    break;
+                }
+                start = nl + 1;
+            }
+        }
+        if ((str == null || currentTimeMillis - J >= 4000L) && !dumpRunning) {
+            triggerAsyncDump();
+        }
+        return sb.toString();
+    }
+
     static String xFast() throws Exception {
         StringBuilder sb = new StringBuilder();
         Object w2 = w("tm_hscan_service");

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="180"
-    android:versionName="1.1"
+    android:versionCode="190"
+    android:versionName="1.21"
     package="casper.ev.open.app">
     <uses-sdk
         android:minSdkVersion="19"
@@ -46,6 +46,15 @@
             android:launchMode="singleTop"
             android:screenOrientation="landscape"
             android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <activity
+            android:name="casper.ev.open.app.HudTestActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <service
+            android:name="casper.ev.open.app.HudBridgeService"
+            android:exported="false"/>
         <service
             android:name="casper.ev.open.app.OverlayDockService"
             android:exported="false"/>

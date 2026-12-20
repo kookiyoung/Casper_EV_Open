@@ -112,6 +112,10 @@ final class AaTurns implements AaTbt {
     int tripSeconds = -1;
     int lastUsm = BAR_ERR_NO_DIST;
     int hudType = -1;
+    int hudDistMeters = 0;
+    String lastHudTbtSig = "";
+    long lastHudTbtMs = 0L;
+    String lastHudLanesJson = null;
     final String[] aheadName = new String[3];
     final int[] aheadEv = new int[3];
     final int[] aheadSide = new int[3];
@@ -171,6 +175,204 @@ final class AaTurns implements AaTbt {
             return -1;
         }
         return c - 'W';
+    }
+
+    static int hexCharAny(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    }
+
+    static int hexByteAny(String str, int off) {
+        if (str == null || off < 0 || off + 1 >= str.length()) {
+            return -1;
+        }
+        int hi = hexCharAny(str.charAt(off));
+        int lo = hexCharAny(str.charAt(off + 1));
+        if (hi < 0 || lo < 0) {
+            return -1;
+        }
+        return (hi << 4) | lo;
+    }
+
+    public static String mapHudDir(int ev, int side) {
+        switch (ev) {
+            case DEPART:
+            case NAME_CHANGE:
+            case STRAIGHT:
+                return "STRAIGHT";
+            case SLIGHT_TURN:
+            case ON_RAMP:
+            case OFF_RAMP:
+            case FORK:
+            case MERGE:
+                return side == LEFT ? "SLIGHT_LEFT" : side == RIGHT ? "SLIGHT_RIGHT" : "STRAIGHT";
+            case TURN:
+                return side == LEFT ? "LEFT" : side == RIGHT ? "RIGHT" : "STRAIGHT";
+            case SHARP_TURN:
+                return side == LEFT ? "SHARP_LEFT" : side == RIGHT ? "SHARP_RIGHT" : "STRAIGHT";
+            case U_TURN:
+                return side == RIGHT ? "UTURN_RIGHT" : "UTURN_LEFT";
+            case ROUNDABOUT_ENTER:
+            case ROUNDABOUT_EXIT:
+            case ROUNDABOUT_ENTER_AND_EXIT:
+                return "ROUNDABOUT";
+            case DESTINATION:
+                return "DEST";
+            default:
+                return "NONE";
+        }
+    }
+
+    public static String decodeClusterLaneDir(int code) {
+        switch (code) {
+            case 1:
+                return "STRAIGHT";
+            case 2:
+                return "SLIGHT_RIGHT";
+            case 3:
+            case 4:
+                return "RIGHT";
+            case 5:
+                return "UTURN";
+            case 6:
+            case 7:
+                return "LEFT";
+            case 8:
+                return "SLIGHT_LEFT";
+            default:
+                return null;
+        }
+    }
+
+    public static String parseAaLanesHexToJson(String str) {
+        if (str == null || str.length() < 2) {
+            return "";
+        }
+        int count = hexByteAny(str, 0);
+        if (count <= 0 || count > 8) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(128);
+        int validLanes = 0;
+        for (int i = 0; i < count; i++) {
+            int base = (i * 8) + 2;
+            if (base + 8 > str.length()) {
+                break;
+            }
+            int recCode = hexByteAny(str, base);
+            int d0 = hexByteAny(str, base + 2);
+            int d1 = hexByteAny(str, base + 4);
+            int d2 = hexByteAny(str, base + 6);
+            if (recCode < 0 || d0 < 0 || d1 < 0 || d2 < 0) {
+                break;
+            }
+            boolean rec = recCode != 0;
+            int[] codes = {recCode, d0, d1, d2};
+            String[] dirs = new String[4];
+            int dirCount = 0;
+            for (int c = 0; c < codes.length && dirCount < 4; c++) {
+                if (codes[c] <= 0) {
+                    continue;
+                }
+                String mapped = decodeClusterLaneDir(codes[c]);
+                if (mapped == null) {
+                    continue;
+                }
+                boolean dup = false;
+                for (int k = 0; k < dirCount; k++) {
+                    if (mapped.equals(dirs[k])) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    dirs[dirCount++] = mapped;
+                }
+            }
+            if (dirCount > 0) {
+                if (validLanes == 0) {
+                    out.append('[');
+                } else {
+                    out.append(',');
+                }
+                out.append("{\"dirs\":[");
+                for (int k = 0; k < dirCount; k++) {
+                    if (k > 0) {
+                        out.append(',');
+                    }
+                    out.append('"').append(dirs[k]).append('"');
+                }
+                out.append("],\"rec\":").append(rec).append('}');
+                validLanes++;
+            }
+        }
+        if (validLanes == 0) {
+            return "";
+        }
+        out.append(']');
+        return out.toString();
+    }
+
+    void broadcastHudTbt(boolean live) {
+        if (this.context == null) {
+            return;
+        }
+        try {
+            String dir = live ? mapHudDir(this.event, this.turnSide) : "NONE";
+            int distM = live ? Math.max(0, this.hudDistMeters) : 0;
+            String roadStr = (live && this.road != null) ? this.road : "";
+            String sig = live + "|" + dir + "|" + distM;
+            long nowMs = SystemClock.elapsedRealtime();
+            if (sig.equals(this.lastHudTbtSig) && (nowMs - this.lastHudTbtMs) < 1000L) {
+                return;
+            }
+            this.lastHudTbtSig = sig;
+            this.lastHudTbtMs = nowMs;
+            android.content.Intent intent = new android.content.Intent("casper.ev.open.app.HUD_AA_TBT");
+            intent.setPackage("casper.ev.open.app");
+            intent.addFlags(0x10000000 | 32);
+            intent.putExtra("live", live);
+            intent.putExtra("dir", dir);
+            intent.putExtra("dist_m", distM);
+            intent.putExtra("road", roadStr);
+            this.context.sendBroadcast(intent);
+        } catch (Throwable unused) {
+        }
+    }
+
+    void broadcastHudLanes(String rawHex) {
+        if (this.context == null) {
+            return;
+        }
+        try {
+            String safeRaw = rawHex != null ? rawHex : "";
+            String json = parseAaLanesHexToJson(safeRaw);
+            if (json.equals(this.lastHudLanesJson)) {
+                return;
+            }
+            this.lastHudLanesJson = json;
+            if (json.length() > 0) {
+                android.util.Log.i("CasperHUD-AA", "AA lane guidance raw=" + safeRaw + " json=" + json);
+                if (this.log != null) {
+                    this.log.line("HUD AA lanes: " + json);
+                }
+            }
+            android.content.Intent intent = new android.content.Intent("casper.ev.open.app.HUD_AA_LANES");
+            intent.setPackage("casper.ev.open.app");
+            intent.addFlags(0x10000000 | 32);
+            intent.putExtra("lanes_json", json);
+            intent.putExtra("raw", safeRaw);
+            this.context.sendBroadcast(intent);
+        } catch (Throwable unused) {
+        }
     }
 
     @Override // hmgapi.mods.wireless.AaTbt
@@ -272,6 +474,7 @@ final class AaTurns implements AaTbt {
             case UNKNOWN /* 0 */:
                 this.displayType = EV_AHEAD;
                 sendTurn();
+                broadcastHudTbt(this.navLive && !this.focusNative);
                 return;
             case 1:
                 if (z) {
@@ -281,6 +484,7 @@ final class AaTurns implements AaTbt {
                     }
                     this.distance = -1.0f;
                     sendTurn();
+                    broadcastHudTbt(this.navLive && !this.focusNative);
                     return;
                 }
                 break;
@@ -304,8 +508,11 @@ final class AaTurns implements AaTbt {
                 sendCrossroad(str);
                 setRampType(i2, this.turnSide);
                 sendTurn();
+                broadcastHudTbt(this.navLive && !this.focusNative);
                 return;
             case ROUNDABOUT_ENTER /* 11 */:
+                broadcastHudTbt(this.navLive && !this.focusNative);
+                return;
             case 15:
             case FERRY_TRAIN /* 17 */:
             case 18:
@@ -316,15 +523,18 @@ final class AaTurns implements AaTbt {
                 sendCrossroad(str);
                 setRoundaboutType(i2, this.turnSide, this.turnAngle);
                 sendTurn();
+                broadcastHudTbt(this.navLive && !this.focusNative);
                 return;
             case DESTINATION /* 19 */:
                 this.displayType = 3;
                 sendTurn();
+                broadcastHudTbt(this.navLive && !this.focusNative);
                 return;
         }
         sendCrossroad(str);
         setTurnType(i2, this.turnSide);
         sendTurn();
+        broadcastHudTbt(this.navLive && !this.focusNative);
     }
 
     void sendCrossroad(String str) {
@@ -363,9 +573,11 @@ final class AaTurns implements AaTbt {
             sendRemain();
             return;
         }
+        this.hudDistMeters = Math.max(0, i);
         setDistance(i, i3, i4 & 255);
         setTurnType(this.event, this.turnSide);
         sendTurn();
+        broadcastHudTbt(this.navLive && !this.focusNative);
     }
 
     @Override // hmgapi.mods.wireless.AaTbt
@@ -386,6 +598,9 @@ final class AaTurns implements AaTbt {
         this.clearedByStop = false;
         forgetTurn();
         this.distance = 0.0f;
+        this.hudDistMeters = 0;
+        broadcastHudTbt(false);
+        broadcastHudLanes("");
     }
 
     void forgetTurn() {
@@ -409,6 +624,9 @@ final class AaTurns implements AaTbt {
             this.clearedByStop = true;
         }
         forgetTurn();
+        this.hudDistMeters = 0;
+        broadcastHudTbt(false);
+        broadcastHudLanes("");
     }
 
     @Override // hmgapi.mods.wireless.AaTbt
@@ -416,6 +634,10 @@ final class AaTurns implements AaTbt {
         this.handler.removeCallbacks(this.tick);
         if (this.navLive) {
             status(2);
+        } else {
+            this.hudDistMeters = 0;
+            broadcastHudTbt(false);
+            broadcastHudLanes("");
         }
     }
 
@@ -714,6 +936,7 @@ final class AaTurns implements AaTbt {
         this.hudRoad = null;
         this.cluster.turnListNew(new byte[]{HUD_LIST, 0});
         this.cluster.turnListNew(new byte[]{HUD_LIST, 0});
+        broadcastHudLanes("");
     }
 
     void release() {
@@ -770,7 +993,11 @@ final class AaTurns implements AaTbt {
                 bArr[(i2 * 3) + DESTINATION + i4] = (byte) hexByte2;
             }
         }
-        if (this.focusNative || str.equals(this.laneKey)) {
+        if (this.focusNative) {
+            return;
+        }
+        broadcastHudLanes(str);
+        if (str.equals(this.laneKey)) {
             return;
         }
         this.cluster.laneInfo(bArr);

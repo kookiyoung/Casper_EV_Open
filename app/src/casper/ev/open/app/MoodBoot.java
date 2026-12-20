@@ -39,6 +39,12 @@ public class MoodBoot extends BroadcastReceiver {
         if (OverlayDockService.isEnabled(context)) {
             OverlayDockService.start(context);
         }
+        try {
+            if (HudBridgeService.isEnabled(context)) {
+                HudBridgeService.start(context);
+            }
+        } catch (Throwable ignored) {
+        }
         if ("android.intent.action.BOOT_COMPLETED".equals(intent.getAction())) {
             r.v(context);
         }
