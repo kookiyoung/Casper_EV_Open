@@ -184,14 +184,14 @@ public class OverlayDockService extends Service {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(dp(4), dp(8), dp(4), dp(8));
-        root.setBackgroundDrawable(pillBg(0xD80A111E, 0x4438BDF8, 12));
+        root.setBackgroundDrawable(pillBg(0xE80A0F18, 0x33CBD5E1, 12));
 
         toggleBtn = new TextView(this);
         toggleBtn.setText("◀");
-        toggleBtn.setTextColor(0xFF94A3B8);
+        toggleBtn.setTextColor(0xFFCBD5E1);
         toggleBtn.setTextSize(13.0f);
         toggleBtn.setGravity(Gravity.CENTER);
-        toggleBtn.setBackgroundDrawable(pillBg(0x331E293B, 0x33FFFFFF, 8));
+        toggleBtn.setBackgroundDrawable(pillBg(0x66162032, 0x2E94A3B8, 8));
         toggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -208,35 +208,35 @@ public class OverlayDockService extends Service {
         lpBox.topMargin = dp(6);
         root.addView(itemsBox, lpBox);
 
-        addDockButton(DockIconDrawable.ICON_HOME, "홈", 0xFF34D399, new View.OnClickListener() {
+        addDockButton(DockIconDrawable.ICON_HOME, "홈", 0xFF6EE7B7, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 hideClimatePanel();
                 launchLauncherTab(0);
             }
         });
-        addDockButton(DockIconDrawable.ICON_MAP, "지도", 0xFF38BDF8, new View.OnClickListener() {
+        addDockButton(DockIconDrawable.ICON_MAP, "AA", 0xFF7DD3FC, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 hideClimatePanel();
                 launchAndroidAuto();
             }
         });
-        addDockButton(DockIconDrawable.ICON_YOUTUBE, "유튜브", 0xFFFB7185, new View.OnClickListener() {
+        addDockButton(DockIconDrawable.ICON_YOUTUBE, "유튜브", 0xFFF48FB1, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 hideClimatePanel();
                 YouTubeLauncher.launch(OverlayDockService.this);
             }
         });
-        addDockButton(DockIconDrawable.ICON_CLIMATE, "공조", 0xFF60A5FA, new View.OnClickListener() {
+        addDockButton(DockIconDrawable.ICON_CLIMATE, "공조", 0xFF93C5FD, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 hideClimatePanel();
                 launchLauncherTab(2);
             }
         });
-        addDockButton(DockIconDrawable.ICON_VEHICLE, "차량", 0xFFFBBF24, new View.OnClickListener() {
+        addDockButton(DockIconDrawable.ICON_VEHICLE, "차량", 0xFFFDE68A, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 hideClimatePanel();
@@ -256,7 +256,7 @@ public class OverlayDockService extends Service {
         btn.setOrientation(LinearLayout.VERTICAL);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(2), dp(2), dp(2), dp(2));
-        btn.setBackgroundDrawable(pillBg(0x441E293B, (accentColor & 0x00FFFFFF) | 0x88000000, 10));
+        btn.setBackgroundDrawable(pillBg(0x88141C2B, 0x3894A3B8, 10));
         btn.setOnClickListener(onClick);
 
         ImageView iv = new ImageView(this);
@@ -477,28 +477,22 @@ public class OverlayDockService extends Service {
     }
 
     private void launchAndroidAuto() {
-        try {
-            // Request Gen5W mode 116 (Android Auto) with proper AIDL interface token
-            IBinder modeSvc = AbstractC0024g.n("com.hkmc.micom.mode");
-            if (modeSvc != null) {
-                Parcel data = Parcel.obtain();
-                Parcel reply = Parcel.obtain();
-                try {
-                    String desc = AbstractC0024g.getCachedDescriptor("com.hkmc.micom.mode", modeSvc);
-                    if (desc != null) {
-                        data.writeInterfaceToken(desc);
-                    }
-                    data.writeInt(116);
-                    data.writeInt(0);
-                    data.writeString(getPackageName());
-                    data.writeString(getPackageName() + ".focus");
-                    modeSvc.transact(1, data, reply, 0);
-                } finally {
-                    data.recycle();
-                    reply.recycle();
+        int mode = "1".equals(VehicleActivity.j2("sys.evl.cp")) ? 115 : 116;
+        String res = VehicleActivity.W(3, 0, mode, 0);
+        if ("ok".equals(res)) {
+            return;
+        }
+        String[] pkgs = {AA_PKG, "com.daudio.app.dipo"};
+        for (String p : pkgs) {
+            try {
+                Intent li = getPackageManager().getLaunchIntentForPackage(p);
+                if (li != null) {
+                    li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(li);
+                    return;
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
         try {
             Intent aa = new Intent();
@@ -506,7 +500,7 @@ public class OverlayDockService extends Service {
             aa.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(aa);
         } catch (Throwable ignored) {
-            Toast.makeText(this, "Android Auto가 연결되어 있지 않습니다.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Android Auto / CarPlay 화면으로 전환할 수 없습니다.", Toast.LENGTH_SHORT).show();
         }
     }
 

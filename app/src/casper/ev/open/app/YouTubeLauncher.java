@@ -26,6 +26,9 @@ final class YouTubeLauncher {
         PackageManager pm = ctx.getPackageManager();
         for (String pkg : CANDIDATE_PKGS) {
             try {
+                if (pm.checkPermission("android.permission.GET_TASKS", pkg) != PackageManager.PERMISSION_GRANTED) {
+                    continue;
+                }
                 Intent launch = pm.getLaunchIntentForPackage(pkg);
                 if (launch != null) {
                     return pkg;

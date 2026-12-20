@@ -18,6 +18,8 @@ class K1 implements Runnable {
             AbstractC0044l.h(this.f44a);
         }
         this.f44a.V();
+        this.f44a.d = 0L;
+        this.f44a.V6.run();
         this.f44a.f84a.postDelayed(new J1(this), 3000L);
     }
 }

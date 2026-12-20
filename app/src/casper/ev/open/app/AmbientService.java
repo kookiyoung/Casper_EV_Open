@@ -358,8 +358,8 @@ public class AmbientService extends Service {
                                     if (band >= 0) {
                                         sMusicPreviewColor = 0xFF000000 | targetRgb;
                                     }
-                                    int micomLvl = Math.max(2, Math.min(11, nextLvl + 1));
-                                    if (micomLvl != lastMusicLvl && (lastMusicLvl < 0 || nowElapsed - lastMusicLvlMs >= 110L)) {
+                                    int micomLvl = Math.max(8, Math.min(11, nextLvl + 1));
+                                    if (micomLvl != lastMusicLvl && (lastMusicLvl < 0 || nowElapsed - lastMusicLvlMs >= 45L)) {
                                         if (AbstractC0024g.o(micomLvl)) {
                                             this.d = micomLvl;
                                         }
@@ -385,7 +385,7 @@ public class AmbientService extends Service {
 
                     if (internalActive) {
                         try {
-                            Thread.sleep(75L);
+                            Thread.sleep(35L);
                         } catch (InterruptedException unused) {
                             return;
                         }
@@ -506,8 +506,8 @@ public class AmbientService extends Service {
                             if (band >= 0) {
                                 sMusicPreviewColor = 0xFF000000 | targetRgb;
                             }
-                            int micomLvl = Math.max(2, Math.min(11, nextLvl + 1));
-                            if (micomLvl != lastMusicLvl && (lastMusicLvl < 0 || tNow - lastMusicLvlMs >= 110L)) {
+                            int micomLvl = Math.max(8, Math.min(11, nextLvl + 1));
+                            if (micomLvl != lastMusicLvl && (lastMusicLvl < 0 || tNow - lastMusicLvlMs >= 45L)) {
                                 if (AbstractC0024g.o(micomLvl)) {
                                     this.d = micomLvl;
                                 }

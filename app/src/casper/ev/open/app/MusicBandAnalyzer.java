@@ -103,19 +103,19 @@ final class MusicBandAnalyzer {
     }
 
     long colorIntervalMs(int style) {
-        if (style == 1) return 1800L;
-        if (style == 2) return 450L;
-        return 110L;
+        if (style == 1) return 800L;
+        if (style == 2) return 160L;
+        return 45L;
     }
 
     int brightnessForStyle(int rawLevel, int style) {
         if (style == 1) {
-            return Math.max(3, Math.min(7, rawLevel));
+            return Math.max(8, Math.min(10, rawLevel + 2));
         }
         if (style == 2) {
-            return Math.max(2, Math.min(9, rawLevel));
+            return Math.max(8, Math.min(11, rawLevel + 2));
         }
-        return rawLevel;
+        return Math.max(8, Math.min(11, rawLevel + 1));
     }
 
     String moodLabel(int prefStyle, int effStyle) {
@@ -224,7 +224,7 @@ final class MusicBandAnalyzer {
         if (energy[best] <= 0.0) {
             return -1;
         }
-        boolean strongBeat = rms > Math.max(slowRms, 24.0) * 1.32;
+        boolean strongBeat = rms > Math.max(slowRms, 24.0) * 1.18;
         if (selected < 0 || energy[best] > energy[selected] * 1.10) {
             selected = best;
         } else if (strongBeat) {
@@ -285,7 +285,7 @@ final class MusicBandAnalyzer {
             lastVisBand = -1;
             return true;
         }
-        boolean strongBeat = ratio >= 1.30;
+        boolean strongBeat = ratio >= 1.18;
         if (selected < 0 || energy[best] > energy[selected] * 1.10) {
             selected = best;
         } else if (strongBeat) {

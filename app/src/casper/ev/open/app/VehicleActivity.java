@@ -661,7 +661,7 @@ public class VehicleActivity extends Activity {
                 });
             }
             VehicleActivity.this.f84a.removeCallbacks(this);
-            VehicleActivity.this.f84a.postDelayed(this, 150L);
+            VehicleActivity.this.f84a.postDelayed(this, page == 1 ? 65L : 150L);
         }
     };
 
@@ -808,10 +808,10 @@ public class VehicleActivity extends Activity {
         boolean wheelHeat = V0(map, "wheelHeat", 0) == 1;
         int sDrv = V0(map, "seatDrv", -1);
         int sPas = V0(map, "seatPas", -1);
-        int drvHeat = (sDrv == 6) ? 1 : (sDrv == 7) ? 2 : (sDrv == 8) ? 3 : 0;
-        int pasHeat = (sPas == 6) ? 1 : (sPas == 7) ? 2 : (sPas == 8) ? 3 : 0;
-        int drvVent = (sDrv == 3) ? 1 : (sDrv == 4) ? 2 : (sDrv == 5) ? 3 : 0;
-        int pasVent = (sPas == 3) ? 1 : (sPas == 4) ? 2 : (sPas == 5) ? 3 : 0;
+        int drvHeat = (sDrv == 6) ? 1 : (sDrv == 7 || sDrv == 8) ? 2 : 0;
+        int pasHeat = (sPas == 6) ? 1 : (sPas == 7 || sPas == 8) ? 2 : 0;
+        int drvVent = (sDrv == 3) ? 1 : (sDrv == 4 || sDrv == 5) ? 2 : 0;
+        int pasVent = (sPas == 3) ? 1 : (sPas == 4 || sPas == 5) ? 2 : 0;
         boolean lowBeam = V0(map, "lowL", 0) == 1 || V0(map, "lowR", 0) == 1;
         boolean highBeam = V0(map, "highL", 0) == 1 || V0(map, "highR", 0) == 1;
         boolean brakeOn = V0(map, "stopL", 0) == 1 || V0(map, "stopR", 0) == 1 || v0(map, "brake", 0.0f) > 0.5f;
@@ -1415,21 +1415,21 @@ public class VehicleActivity extends Activity {
     */
     static int u1(int i, boolean z) {
         if (z) {
-            if (i == 6) {
-                return 8;
-            }
             if (i == 8 || i == 7) {
+                return 6;
+            }
+            if (i == 6) {
                 return 2;
             }
-            return 6;
-        }
-        if (i == 3) {
-            return 5;
+            return 8;
         }
         if (i == 5 || i == 4) {
+            return 3;
+        }
+        if (i == 3) {
             return 2;
         }
-        return 3;
+        return 5;
     }
 
     static float v0(Map map, String str, float f) {
@@ -1476,10 +1476,7 @@ public class VehicleActivity extends Activity {
         if (i <= 0 || i >= 1000) {
             return -1.0f;
         }
-        float f2 = i;
-        float f3 = f2 / 10.0f;
-        float f4 = 100.0f / f2;
-        return (f <= 0.0f ? i < 20 : Math.abs(f3 - f) > Math.abs(f4 - f)) ? f4 : f3;
+        return i / 10.0f;
     }
 
     static double x1(String str, double d) {
@@ -3960,55 +3957,35 @@ public class VehicleActivity extends Activity {
                 textView3.setText(str2);
                 this.y1.setTextColor(f13 < f3 ? l7 : g7);
                 this.k1.setText(String.format(locale2, "%,.0f / %,.0f kWh", Float.valueOf(j4 / 10.0f), Float.valueOf(j5 / 10.0f)));
-                if (f03 != null || f03.length <= 15 || (b = f03[14]) <= -40 || b >= 80 || (b2 = f03[15]) <= -40 || b2 > b) {
-                    z = false;
-                } else {
-                    this.Q1.setText(((int) f03[14]) + "°");
-                    this.R1.setText(((int) f03[15]) + "°");
-                    AbstractC0044l.d = f03[15];
-                    z = true;
-                }
-                f0 = f0(c1, "0105");
-                if (f0 != null && f0.length > 26) {
-                    int i16 = -99;
-                    int i17 = 99;
-                    for (i = 9; i <= 15; i++) {
-                        i16 = Math.max(i16, (int) f0[i]);
-                        i17 = Math.min(i17, (int) f0[i]);
-                    }
-                    if (!z) {
-                        this.Q1.setText(i16 + "°");
-                        this.R1.setText(i17 + "°");
-                        AbstractC0044l.d = i17;
-                    }
-                    i2 = (f0[26] & 255) | ((f0[25] & 255) << 8);
-                    if (i2 >= 500 && i2 <= 1000) {
-                        float f14 = i2;
-                        this.L1.setText(String.format(Locale.US, "%.1f%%", Float.valueOf(f14 / f4)));
-                        this.W1.a(f14 / f);
-                    }
-                }
-                V();
             }
         }
         f4 = 10.0f;
-        if (f03 != null) {
+        if (f03 == null || f03.length <= 15 || (b = f03[14]) <= -40 || b >= 80 || (b2 = f03[15]) <= -40 || b2 > b) {
+            z = false;
+        } else {
+            this.Q1.setText(((int) f03[14]) + "°");
+            this.R1.setText(((int) f03[15]) + "°");
+            AbstractC0044l.d = f03[15];
+            z = true;
         }
-        z = false;
         f0 = f0(c1, "0105");
-        if (f0 != null) {
-            int i162 = -99;
-            int i172 = 99;
-            while (i <= 15) {
-                break;
+        if (f0 != null && f0.length > 26) {
+            int i16 = -99;
+            int i17 = 99;
+            for (i = 9; i <= 15; i++) {
+                i16 = Math.max(i16, (int) f0[i]);
+                i17 = Math.min(i17, (int) f0[i]);
             }
             if (!z) {
+                this.Q1.setText(i16 + "°");
+                this.R1.setText(i17 + "°");
+                AbstractC0044l.d = i17;
             }
             i2 = (f0[26] & 255) | ((f0[25] & 255) << 8);
-            if (i2 >= 500) {
-                float f142 = i2;
-                this.L1.setText(String.format(Locale.US, "%.1f%%", Float.valueOf(f142 / f4)));
-                this.W1.a(f142 / f);
+            if (i2 >= 500 && i2 <= 1000) {
+                float f14 = i2;
+                this.L1.setText(String.format(Locale.US, "%.1f%%", Float.valueOf(f14 / f4)));
+                this.W1.a(f14 / f);
             }
         }
         V();
@@ -4235,26 +4212,10 @@ public class VehicleActivity extends Activity {
             return;
         }
         boolean z2 = this.H6 > 0;
-        TextView textView = this.A6;
-        StringBuilder sb = new StringBuilder();
-        sb.append("작동 중 · ");
-        if (!z2) {
-            d = "대기";
-        }
-        sb.append(d);
-        textView.setText(sb.toString());
+        this.A6.setText("작동 중 · " + str + " · " + (z2 ? d : "대기"));
         this.A6.setTextColor(m7);
         long e = (AbstractC0044l.e() + 59999) / 60000;
-        TextView textView2 = this.B6;
-        StringBuilder sb2 = new StringBuilder();
-        if (z2) {
-            str = "19 ℃까지";
-        }
-        sb2.append(str);
-        sb2.append(" · ");
-        sb2.append(e);
-        sb2.append("분 남음");
-        textView2.setText(sb2.toString());
+        this.B6.setText((z2 ? "19 ℃까지" : "18 ℃ 이하에서 작동") + " · " + e + "분 남음");
     }
 
     /* JADX WARN: Removed duplicated region for block: B:22:0x007a  */
@@ -4387,8 +4348,10 @@ public class VehicleActivity extends Activity {
                     this.X.setBackgroundDrawable(J1(i != 1 ? f7 : k7, 0, 6));
                     this.X.setTextColor(i != 1 ? d7 : f7);
                 }
-                this.W.setText(i2 >= 0 ? String.valueOf(i2) : "—");
-                this.v2.a(i2);
+                if (this.k != 1 || this.lastFastSpd < 0) {
+                    this.W.setText(i2 >= 0 ? String.valueOf(i2) : "—");
+                    this.v2.a(i2);
+                }
                 this.n2.setText(FMT_AMPM_HM.format(new Date()));
                 this.q2.setText(i != 1 ? "✓" : charSequence3);
                 this.q2.setTextColor(i != 1 ? l7 : n7);
@@ -8187,7 +8150,7 @@ public class VehicleActivity extends Activity {
         this.N2.setText(!n1
             ? (n1("rev_off") ? "후진등(기어 R) 켜지면 자동으로 엠비언트를 끕니다" : "원하는 모드를 켜면 시동 시 자동으로 동작합니다")
             : (AmbientService.i[max] == null || A7 || AbstractC0024g.g())
-                ? (AmbientService.f[max] + " · " + AmbientService.g[max])
+                ? (AmbientService.f[max] + " · " + AmbientService.g[max] + (max == 2 ? " (고속 시 밝게)" : " (고속 시 감광)"))
                 : "이 헤드유닛은 색 명령을 지원하지 않아 밝기만 바뀝니다");
     }
 
@@ -8883,6 +8846,17 @@ public class VehicleActivity extends Activity {
         layoutParams2.topMargin = n0(8.0f);
         F2.addView(linearLayout4, layoutParams2);
         linearLayout.addView(F2, D2(1.1f, 12));
+        LinearLayout F3 = F();
+        G(F3, "배터리", 11);
+        this.v6 = new O2(this);
+        LinearLayout linearLayoutCond = (LinearLayout) u0(F3, "배터리 프리컨디셔닝", "", this.v6, 16).getChildAt(0);
+        this.A6 = (TextView) linearLayoutCond.getChildAt(1);
+        this.B6 = t0(linearLayoutCond, "", 12.0f, h7, false, 2);
+        F3.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1.0f));
+        t0(F3, "18 ℃ 이하면 데우고 19 ℃에서 멈춥니다.\n최대 30분 작동합니다.", 12.0f, h7, false, 0);
+        this.v6.d = new K1(this);
+        V();
+        linearLayout.addView(F3, D2(0.85f, 12));
         this.Z1.setOnClickListener(new R1(this));
         return linearLayout;
     }
@@ -9374,7 +9348,7 @@ public class VehicleActivity extends Activity {
             "후진 시 엠비언트 끄기"
         };
         String[] swSubs = {
-            "정차 중 밝게, 주행 속도에 따라 자동 조절",
+            "5·30·60·90 km/h 구간별 색상·밝기 자동 전환 (스포츠: 고속 밝게 / 그 외: 고속 감광)",
             "기본값: 재생 음악 출력만 분석 · 외부 소음 영향 없음",
             "내부 신호 없는 라디오/BT 재생 중일 때만 마이크 보조",
             "후진등(기어 R) 켜지면 자동 소등, 해제 시 원래 밝기 복원"
@@ -10362,7 +10336,16 @@ public class VehicleActivity extends Activity {
                     this.M6 = V05;
                 }
                 this.V4.setText(this.K4.getText().toString().replace(" ℃", "°").replace("℃", "°"));
-                this.W4.setText("실외 " + this.S4.getText().toString().replace(" ℃", "°").replace("℃", "°"));
+                String webT1 = t1(this.R, "res_weather_info_from_cds_to_tmu", "mReadAndSavePresentWeatherInfoList[0].value");
+                String extStr = this.S4.getText().toString().replace(" ℃", "°").replace("℃", "°");
+                String webStr = "";
+                try {
+                    if (webT1 != null && webT1.length() > 0) {
+                        webStr = String.format(Locale.US, "%.0f°", Float.valueOf(Float.parseFloat(webT1)));
+                    }
+                } catch (Exception ignored) {
+                }
+                this.W4.setText(webStr.length() > 0 ? ("현재 " + webStr + " · 차량 외기 " + extStr) : ("차량 외기 " + extStr));
                 int V06 = V0(map, "mMainBlowerLevel", -1);
                 if (SystemClock.uptimeMillis() - this.O6 > 2000) {
                     this.w5.a(Math.max(0, Math.min(8, V06 - 1)));
@@ -10458,15 +10441,24 @@ public class VehicleActivity extends Activity {
         f2Arr = new F2[]{this.a5, this.b5};
         for (int seatIdx = 0; seatIdx < 2; seatIdx++) {
             int i14 = iArr[seatIdx];
-            f2Arr22[seatIdx].d(i14 == 6 ? 1 : i14 == 7 ? 2 : i14 == 8 ? 3 : 0, -34243);
-            f2Arr[seatIdx].d(i14 == 3 ? 1 : i14 == 4 ? 2 : i14 == 5 ? 3 : 0, -12736257);
+            f2Arr22[seatIdx].d(i14 == 6 ? 1 : (i14 == 7 || i14 == 8) ? 2 : 0, -34243);
+            f2Arr[seatIdx].d(i14 == 3 ? 1 : (i14 == 4 || i14 == 5) ? 2 : 0, -12736257);
         }
         int V05 = map.containsKey("wheelHeat") ? V0(map, "wheelHeat", 0) : 0;
         this.c5.d(V05 == 1 ? 1 : 0, -34243);
         if (SystemClock.uptimeMillis() - this.O6 > 2000) {
         }
         this.V4.setText(this.K4.getText().toString().replace(" ℃", "°").replace("℃", "°"));
-        this.W4.setText("실외 " + this.S4.getText().toString().replace(" ℃", "°").replace("℃", "°"));
+        String webT12 = t1(this.R, "res_weather_info_from_cds_to_tmu", "mReadAndSavePresentWeatherInfoList[0].value");
+        String extStr2 = this.S4.getText().toString().replace(" ℃", "°").replace("℃", "°");
+        String webStr2 = "";
+        try {
+            if (webT12 != null && webT12.length() > 0) {
+                webStr2 = String.format(Locale.US, "%.0f°", Float.valueOf(Float.parseFloat(webT12)));
+            }
+        } catch (Exception ignored) {
+        }
+        this.W4.setText(webStr2.length() > 0 ? ("현재 " + webStr2 + " · 차량 외기 " + extStr2) : ("차량 외기 " + extStr2));
         int V062 = V0(map, "mMainBlowerLevel", -1);
         if (SystemClock.uptimeMillis() - this.O6 > 2000) {
         }

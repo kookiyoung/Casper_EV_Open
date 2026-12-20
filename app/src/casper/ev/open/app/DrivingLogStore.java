@@ -187,11 +187,34 @@ final class DrivingLogStore {
     }
 
     static File logDir(Context ctx) {
-        File d = new File(ctx.getFilesDir(), DIR_NAME);
-        if (!d.exists()) {
-            d.mkdirs();
+        File internal = new File(ctx.getFilesDir(), DIR_NAME);
+        try {
+            if (android.os.Environment.MEDIA_MOUNTED.equals(android.os.Environment.getExternalStorageState())) {
+                File ext = new File(new File(android.os.Environment.getExternalStorageDirectory(), "CasperEVOpen"), DIR_NAME);
+                if (!ext.exists()) {
+                    ext.mkdirs();
+                }
+                if (ext.isDirectory() && ext.canWrite()) {
+                    if (internal.isDirectory()) {
+                        File[] oldFiles = internal.listFiles();
+                        if (oldFiles != null) {
+                            for (File src : oldFiles) {
+                                File dst = new File(ext, src.getName());
+                                if (src.isFile() && !dst.exists()) {
+                                    src.renameTo(dst);
+                                }
+                            }
+                        }
+                    }
+                    return ext;
+                }
+            }
+        } catch (Throwable ignored) {
         }
-        return d;
+        if (!internal.exists()) {
+            internal.mkdirs();
+        }
+        return internal;
     }
 
     static List<SessionRecord> loadSessions(Context ctx) {

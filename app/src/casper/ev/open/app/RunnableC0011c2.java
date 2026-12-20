@@ -18,7 +18,7 @@ class RunnableC0011c2 implements Runnable {
             long currentTimeMillis = System.currentTimeMillis();
             if (!this.f107a.Q6) {
                 VehicleActivity vehicleActivity = this.f107a;
-                long bmsInterval = (vehicleActivity.c || (i = vehicleActivity.k) == 1 || (i == 8 && AbstractC0044l.f140a)) ? 5000L : 60000L;
+                long bmsInterval = (vehicleActivity.c || (i = vehicleActivity.k) == 1 || ((i == 6 || i == 8) && AbstractC0044l.f140a)) ? 5000L : 60000L;
                 if (currentTimeMillis - vehicleActivity.d > bmsInterval) {
                     VehicleActivity vehicleActivity2 = this.f107a;
                     vehicleActivity2.d = currentTimeMillis;
