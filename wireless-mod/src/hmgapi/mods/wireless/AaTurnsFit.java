@@ -165,6 +165,10 @@ final class AaTurnsFit implements AaTbt {
     int nameBase = -1;
     int holdLast = -1;
     int sameBase = -1;
+    String lastHudTbtSig = "";
+    String lastHudTbtState = "";
+    long lastHudTbtMs = 0L;
+    String lastHudLanesJson = null;
     final Runnable nameDue = new Runnable() { // from class: hmgapi.mods.wireless.AaTurnsFit.1
         @Override // java.lang.Runnable
         public void run() {
@@ -621,6 +625,10 @@ final class AaTurnsFit implements AaTbt {
                 setRampType(i2, i);
                 return ROUNDABOUT_LEFT_IS_A;
             case ROUNDABOUT_ENTER /* 11 */:
+                if (this.navLive && !this.focusNative && !this.rerouting) {
+                    broadcastHudTbt(true);
+                }
+                return false;
             case 15:
             case 17:
             case NEAR_EXIT_LEFT /* 18 */:
@@ -799,6 +807,7 @@ final class AaTurnsFit implements AaTbt {
                 lanesClear("reroute");
                 this.laneCount = 0;
                 this.laneKey = "";
+                broadcastHudLanes("");
                 AaTurns.Sink sink = this.log;
                 if (sink != null) {
                     sink.line("AA: rerouting, display 10");
@@ -857,6 +866,8 @@ final class AaTurnsFit implements AaTbt {
         this.displayType = 0;
         this.direction = 0;
         this.distance = 0.0f;
+        broadcastHudTbt(false);
+        broadcastHudLanes("");
     }
 
     @Override // hmgapi.mods.wireless.AaTbt
@@ -885,6 +896,8 @@ final class AaTurnsFit implements AaTbt {
         this.unit = 0;
         this.displayType = 0;
         this.direction = 0;
+        broadcastHudTbt(false);
+        broadcastHudLanes("");
     }
 
     @Override // hmgapi.mods.wireless.AaTbt
@@ -897,6 +910,9 @@ final class AaTurnsFit implements AaTbt {
         PhoneBar.send(this.context, this.barOut, -1, now());
         if (this.navLive) {
             status(2);
+        } else {
+            broadcastHudTbt(false);
+            broadcastHudLanes("");
         }
     }
 
@@ -937,6 +953,7 @@ final class AaTurnsFit implements AaTbt {
         sent();
         sendHudList();
         sendHudDistance();
+        broadcastHudTbt(true);
     }
 
     void diagDistance(int i, boolean z) {
@@ -1625,6 +1642,7 @@ final class AaTurnsFit implements AaTbt {
         this.laneCount = 0;
         this.cluster.turnListNew(new byte[]{HUD_LIST, 0});
         this.cluster.turnListNew(new byte[]{HUD_LIST, 0});
+        broadcastHudLanes("");
     }
 
     void release() {
@@ -1684,7 +1702,11 @@ final class AaTurnsFit implements AaTbt {
             }
         }
         this.laneCount = i;
-        if (this.focusNative || this.rerouting || str.equals(this.laneKey)) {
+        if (this.focusNative || this.rerouting) {
+            return;
+        }
+        broadcastHudLanes(str);
+        if (str.equals(this.laneKey)) {
             return;
         }
         this.cluster.laneInfo(bArr);
@@ -1695,6 +1717,71 @@ final class AaTurnsFit implements AaTbt {
         laneDiag(i, "new");
     }
 
+    void broadcastHudTbt(boolean live) {
+        if (this.context == null) {
+            return;
+        }
+        try {
+            String dir = live ? AaTurns.mapHudDir(this.event, this.turnSide) : "NONE";
+            int distM = (live && !this.distStale && this.remainMeters >= 0) ? this.remainMeters : 0;
+            String roadStr = live ? shownRoad() : "";
+            if (roadStr == null) {
+                roadStr = "";
+            }
+            String sig = live + "|" + dir + "|" + distM + "|" + roadStr;
+            long nowMs = SystemClock.elapsedRealtime();
+            if (sig.equals(this.lastHudTbtSig) && (nowMs - this.lastHudTbtMs) < 1000L) {
+                return;
+            }
+            this.lastHudTbtSig = sig;
+            this.lastHudTbtMs = nowMs;
+            String state = live + "|" + dir;
+            if (!state.equals(this.lastHudTbtState)) {
+                this.lastHudTbtState = state;
+                android.util.Log.i("CasperHUD-AA", "AA TBT live=" + live + " dir=" + dir + " dist=" + distM + " road=" + roadStr);
+                if (this.log != null) {
+                    this.log.line("HUD AA TBT: live=" + live + " dir=" + dir + " dist=" + distM);
+                }
+            }
+            android.content.Intent intent = new android.content.Intent("casper.ev.open.app.HUD_AA_TBT");
+            intent.setPackage("casper.ev.open.app");
+            intent.addFlags(0x10000000 | 32);
+            intent.putExtra("live", live);
+            intent.putExtra("dir", dir);
+            intent.putExtra("dist_m", distM);
+            intent.putExtra("road", roadStr);
+            this.context.sendBroadcast(intent);
+        } catch (Throwable unused) {
+        }
+    }
+
+    void broadcastHudLanes(String rawHex) {
+        if (this.context == null) {
+            return;
+        }
+        try {
+            String safeRaw = rawHex != null ? rawHex : "";
+            String json = AaTurns.parseAaLanesHexToJson(safeRaw);
+            if (json.equals(this.lastHudLanesJson)) {
+                return;
+            }
+            this.lastHudLanesJson = json;
+            if (json.length() > 0) {
+                android.util.Log.i("CasperHUD-AA", "AA lane guidance raw=" + safeRaw + " json=" + json);
+                if (this.log != null) {
+                    this.log.line("HUD AA lanes: " + json);
+                }
+            }
+            android.content.Intent intent = new android.content.Intent("casper.ev.open.app.HUD_AA_LANES");
+            intent.setPackage("casper.ev.open.app");
+            intent.addFlags(0x10000000 | 32);
+            intent.putExtra("lanes_json", json);
+            intent.putExtra("raw", safeRaw);
+            this.context.sendBroadcast(intent);
+        } catch (Throwable unused) {
+        }
+    }
+
     void lanesClear(String str) {
         if (this.focusNative || !StockTbt.clearLanes(this.laneFrameShown, now() - this.laneFrameAt)) {
             return;
@@ -1703,6 +1790,7 @@ final class AaTurnsFit implements AaTbt {
         sent();
         this.laneFrameShown = false;
         this.laneKey = "";
+        broadcastHudLanes("");
         AaTurns.Sink sink = this.diag;
         if (sink != null) {
             try {

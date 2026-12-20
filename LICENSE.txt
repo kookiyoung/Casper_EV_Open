@@ -14,7 +14,7 @@ Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 �
 함께 들어 있는 것
 - HMG-API 1.1.0 (packages/hmgapi.zip): VysseCodes, GNU AGPL-3.0, 수정하지 않은 공식 배포 파일.
   소스: https://github.com/Open-HMG/HMG-API (태그 v1.1.0)
-- 무선 모드 "HMG-API (Mod)" 3.0.61 (casper.ev.open.zip 안 hmgapi/wireless-carplay-aa.zip): HMG-API 공식
+- 무선 모드 "HMG-API (Mod)" 3.0.62 (casper.ev.open.zip 안 hmgapi/wireless-carplay-aa.zip): HMG-API 공식
   Wireless CarPlay + Android Auto 모드(VysseCodes, GNU AGPL-3.0, https://github.com/Open-HMG/hmgapi-wireless-cp-aa)에
   캐스퍼 일렉트릭(AX1EV.KOR 260902) 지원을 더한 빌드.
 - 상태·제어 화면 앱(CasperEVOpen.apk), 차량 모드(casper-ev-open-vehicle.zip), 서비스 스크립트(svc, lib, bin, scripts):
