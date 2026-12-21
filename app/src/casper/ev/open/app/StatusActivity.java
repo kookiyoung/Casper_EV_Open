@@ -2444,6 +2444,19 @@ public class StatusActivity extends Activity {
                 }
             }
         });
+        Button camOpenBtn = r("열기");
+        g1(camOpenBtn, 1);
+        camOpenBtn.setTextSize(2, 18.0f);
+        linearLayout5.addView(j1("카메라 · CAN(hscan) 검증", "Camera(0) 라이브 · S9 USB 전송 벤치마크 · CAN 탐색", camOpenBtn, 100, 44), s(true));
+        camOpenBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    StatusActivity.this.startActivity(new Intent(StatusActivity.this, CameraLabActivity.class));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
         b1.setOnClickListener(new ViewOnClickListenerC0081v0(this));
         this.h.setOnClickListener(new ViewOnClickListenerC0084w0(this));
         this.K.setOnClickListener(new ViewOnClickListenerC0087x0(this));

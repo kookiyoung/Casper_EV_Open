@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="190"
-    android:versionName="1.21"
+    android:versionCode="191"
+    android:versionName="1.22"
     package="casper.ev.open.app">
     <uses-sdk
         android:minSdkVersion="19"
@@ -20,6 +20,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
         android:theme="@android:style/Theme.Holo.NoActionBar.Fullscreen"
         android:label="Casper EV Open"
@@ -48,6 +51,12 @@
             android:configChanges="screenSize|orientation|keyboardHidden"/>
         <activity
             android:name="casper.ev.open.app.HudTestActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <activity
+            android:name="casper.ev.open.app.CameraLabActivity"
             android:exported="false"
             android:screenOrientation="landscape"
             android:windowSoftInputMode="stateAlwaysHidden"

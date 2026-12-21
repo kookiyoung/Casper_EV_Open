@@ -1,6 +1,7 @@
 package casper.ev.open.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -37,14 +38,10 @@ public class HudTestActivity extends Activity {
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private TextView liveTv;
     private TextView simStatusTv;
-    private EditText hostEt;
-    private EditText udpPortEt;
-    private EditText tcpPortEt;
-    private EditText hzEt;
     private Button enabledBtn;
-    private Button transportBtn;
+    private Button hzBtn;
     private boolean cfgEnabled = true;
-    private String cfgTransport = "http";
+    private int cfgHz = HudSender.DEFAULT_HZ;
     private byte[] cachedSimArt;
 
     private final Runnable refreshTask = new Runnable() {
@@ -77,7 +74,7 @@ public class HudTestActivity extends Activity {
 
         HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(this);
         cfgEnabled = snap.enabled;
-        cfgTransport = "tcp".equalsIgnoreCase(snap.transport) ? "tcp" : "http";
+        cfgHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, snap.hz));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -129,7 +126,7 @@ public class HudTestActivity extends Activity {
         liveLp.topMargin = dp(4);
         left.addView(liveTv, liveLp);
 
-        TextView confHdr = makeSectionTitle("hud.conf 설정 (5초 자동 리로드)");
+        TextView confHdr = makeSectionTitle("USB AOA 직결 제어");
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         chLp.topMargin = dp(10);
         left.addView(confHdr, chLp);
@@ -145,44 +142,61 @@ public class HudTestActivity extends Activity {
             public void onClick(View v) {
                 cfgEnabled = !cfgEnabled;
                 updateToggleLabels();
-            }
-        });
-        transportBtn = makeBtn("", 0xFF1E3A5F, Color.WHITE, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                cfgTransport = "http".equals(cfgTransport) ? "tcp" : "http";
-                updateToggleLabels();
-            }
-        });
-        updateToggleLabels();
-        toggleRow.addView(enabledBtn, new LinearLayout.LayoutParams(0, dp(34), 1.0f));
-        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(0, dp(34), 1.0f);
-        trLp.leftMargin = dp(8);
-        toggleRow.addView(transportBtn, trLp);
-        confBox.addView(toggleRow, marginTop(6));
-
-        hostEt = addLabeledInput(confBox, "Host (auto 또는 S9 IP)", snap.configHost, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        LinearLayout portRow = new LinearLayout(this);
-        portRow.setOrientation(LinearLayout.HORIZONTAL);
-        udpPortEt = makeEditText(String.valueOf(snap.udpPort), InputType.TYPE_CLASS_NUMBER);
-        tcpPortEt = makeEditText(String.valueOf(snap.tcpPort), InputType.TYPE_CLASS_NUMBER);
-        hzEt = makeEditText(String.valueOf(snap.hz), InputType.TYPE_CLASS_NUMBER);
-        portRow.addView(wrapSmallField("UDP", udpPortEt), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        LinearLayout.LayoutParams p2Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        p2Lp.leftMargin = dp(6);
-        portRow.addView(wrapSmallField("TCP/HTTP", tcpPortEt), p2Lp);
-        LinearLayout.LayoutParams p3Lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f);
-        p3Lp.leftMargin = dp(6);
-        portRow.addView(wrapSmallField("Hz(10-20)", hzEt), p3Lp);
-        confBox.addView(portRow, marginTop(6));
-
-        Button saveBtn = makeBtn("저장 및 즉시 적용", 0xFF2563EB, Color.WHITE, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
                 saveConf();
             }
         });
-        confBox.addView(saveBtn, marginTopHeight(8, dp(38)));
+        hzBtn = makeBtn("", 0xFF1E3A5F, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (cfgHz <= 10) {
+                    cfgHz = 15;
+                } else if (cfgHz <= 15) {
+                    cfgHz = 20;
+                } else {
+                    cfgHz = 10;
+                }
+                updateToggleLabels();
+                saveConf();
+            }
+        });
+        updateToggleLabels();
+        toggleRow.addView(enabledBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        trLp.leftMargin = dp(8);
+        toggleRow.addView(hzBtn, trLp);
+        confBox.addView(toggleRow, marginTop(8));
+
+        LinearLayout usbRow = new LinearLayout(this);
+        usbRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button usbPermBtn = makeBtn("USB 권한 · 연결", 0xFF0F766E, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(HudBridgeService.requestUsbPermissionAndConnect(HudTestActivity.this));
+                updateLiveView();
+            }
+        });
+        Button usbScanBtn = makeBtn("USB 장치 스캔 (04e8)", 0xFF1E3A5F, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(HudBridgeService.inspectUsbDevices(HudTestActivity.this));
+            }
+        });
+        usbRow.addView(usbPermBtn, new LinearLayout.LayoutParams(0, dp(40), 1.0f));
+        LinearLayout.LayoutParams us2Lp = new LinearLayout.LayoutParams(0, dp(40), 1.0f);
+        us2Lp.leftMargin = dp(8);
+        usbRow.addView(usbScanBtn, us2Lp);
+        confBox.addView(usbRow, marginTop(8));
+
+        Button camLabBtn = makeBtn("카메라 · 제로카피 전송 · CAN 검증 열기", 0xFF4338CA, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(HudTestActivity.this, CameraLabActivity.class));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        confBox.addView(camLabBtn, marginTopHeight(8, dp(42)));
         confScroll.addView(confBox);
         left.addView(confScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
@@ -294,24 +308,21 @@ public class HudTestActivity extends Activity {
             enabledBtn.setText(cfgEnabled ? "송신: ON" : "송신: OFF");
             enabledBtn.setBackgroundDrawable(boxBg(cfgEnabled ? 0xFF065F46 : 0xFF475569, 0x44FFFFFF, 8));
         }
-        if (transportBtn != null) {
-            transportBtn.setText("전송 방식: " + ("tcp".equals(cfgTransport) ? "TCP" : "HTTP"));
+        if (hzBtn != null) {
+            hzBtn.setText("주기: " + cfgHz + " Hz");
         }
     }
 
     private void saveConf() {
-        String host = hostEt.getText().toString().trim();
-        int udp = parseEt(udpPortEt, HudSender.DEFAULT_UDP_PORT);
-        int tcp = parseEt(tcpPortEt, HudSender.DEFAULT_TCP_PORT);
-        int hz = parseEt(hzEt, HudSender.DEFAULT_HZ);
-        boolean ok = HudBridgeService.saveConfig(this, cfgEnabled, host, udp, tcp, hz, cfgTransport);
+        boolean ok = HudBridgeService.saveConfig(this, cfgEnabled, "auto",
+                HudSender.DEFAULT_UDP_PORT, HudSender.DEFAULT_TCP_PORT, cfgHz, "usb");
         if (ok) {
             if (cfgEnabled) {
                 HudBridgeService.start(this);
             }
-            setStatus("hud.conf 저장 및 적용 완료");
+            setStatus("USB AOA 설정 저장 완료 (" + (cfgEnabled ? "ON" : "OFF") + ", " + cfgHz + "Hz)");
         } else {
-            setStatus("hud.conf 저장 실패");
+            setStatus("설정 저장 실패");
         }
         updateLiveView();
     }
@@ -322,15 +333,16 @@ public class HudTestActivity extends Activity {
         }
         HudBridgeService.LiveSnapshot s = HudBridgeService.getLiveSnapshot(this);
         String laneInfo = (s.lanesJson != null && s.lanesJson.length() > 2) ? s.lanesJson : "(없음)";
-        String target = (s.resolvedHost != null && s.resolvedHost.length() > 0) ? s.resolvedHost : "(미탐색)";
-        liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF")
-                + "\n대상: " + target + "  (설정: " + s.configHost + ")"
-                + "\n포트: UDP " + s.udpPort + " / " + s.transport.toUpperCase() + " " + s.tcpPort + "  ·  " + s.hz + "Hz"
+        String gearSas = (s.gear != null && s.gear.length() > 0 ? ("기어:" + s.gear) : "기어:-")
+                + " · 조향:" + (s.sasAngle != null && s.sasAngle.length() > 0 ? s.sasAngle : "-")
+                + " · 방향지시:" + (s.turnSignal != null ? s.turnSignal : "NONE");
+        liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF") + "  ·  " + s.hz + "Hz"
+                + "\n연결: " + (s.usbConnected ? "직결됨 (" + s.usbStatus + ")" : s.usbStatus)
                 + "\nTX: " + s.txCount + "건 (seq=" + s.seq + ", err=" + s.txErrors + ")"
-                + "\n속도: " + s.speedKmh + " km/h  ·  소스: " + s.activeSource
-                + "\nTBT: " + s.dir + " / " + s.distM + " m"
+                + "\n속도: " + s.speedKmh + " km/h  ·  소스: " + s.activeSource + "  ·  TBT: " + s.dir + " / " + s.distM + " m"
                 + "\n카메라: " + s.camLimit + " km/h / " + s.camDistM + " m" + (s.camSection ? " [구간]" : "")
-                + "\n차로: " + (laneInfo.length() > 54 ? laneInfo.substring(0, 54) + "..." : laneInfo)
+                + "\n차로: " + (laneInfo.length() > 48 ? laneInfo.substring(0, 48) + "..." : laneInfo)
+                + "\nCAN: " + gearSas
                 + "\n미디어: " + s.mediaStatus + " (LRU " + s.lruCount + "/64)");
     }
 

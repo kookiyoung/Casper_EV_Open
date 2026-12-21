@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Casper EV Open 1.21 전체 소스 빌드 및 USB 설치 번들 패키징 파이프라인 (GNU AGPL-3.0).
+"""Casper EV Open 1.22 전체 소스 빌드 및 USB 설치 번들 패키징 파이프라인 (GNU AGPL-3.0).
 
 JDK 17 + Android SDK (aapt2, d8, zipalign, apksigner)만으로 다음 산출물을 소스에서 빌드합니다:
   1. out/wireless-carplay-aa.zip  (HMG-API 서명 완료)
   2. out/casper-ev-open-vehicle.zip    (HMG-API 서명 완료)
   3. out/CasperEVOpen.apk             (Android 4.4.2 / API 19, KitKat v1 JAR 서명 완료)
   4. out/casper.ev.open.zip            (NEMESIS 패키지, POSIX 권한/LF 줄바꿈 보장)
-  5. out/Casper-EV-Open-1.21/          (USB 배포 폴더 + out/Casper-EV-Open-1.21.zip + SHA256SUMS.txt)
+  5. out/Casper-EV-Open-1.22/          (USB 배포 폴더 + out/Casper-EV-Open-1.22.zip + SHA256SUMS.txt)
 
 사용법:
   python scripts/build-all.py
@@ -366,8 +366,8 @@ def sha256_file(path: Path) -> str:
 
 
 def build_usb_bundle(pkg_zip: Path) -> tuple[Path, Path]:
-    print("=== [6/6] Assemble USB bundle (out/Casper-EV-Open-1.21 + .zip) ===")
-    usb_dir = OUT / "Casper-EV-Open-1.21"
+    print("=== [6/6] Assemble USB bundle (out/Casper-EV-Open-1.22 + .zip) ===")
+    usb_dir = OUT / "Casper-EV-Open-1.22"
     rmtree_safe(usb_dir)
     (usb_dir / "packages").mkdir(parents=True, exist_ok=True)
 
@@ -385,7 +385,7 @@ def build_usb_bundle(pkg_zip: Path) -> tuple[Path, Path]:
         lines.append(f"{sha256_file(f)}  {rel}")
     (usb_dir / "SHA256SUMS.txt").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
 
-    usb_zip = OUT / "Casper-EV-Open-1.21.zip"
+    usb_zip = OUT / "Casper-EV-Open-1.22.zip"
     with zipfile.ZipFile(usb_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(p for p in usb_dir.rglob("*") if p.is_file()):
             rel = f.relative_to(usb_dir).as_posix()
@@ -397,7 +397,7 @@ def build_usb_bundle(pkg_zip: Path) -> tuple[Path, Path]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Casper EV Open 1.21 빌드 파이프라인")
+    parser = argparse.ArgumentParser(description="Casper EV Open 1.22 빌드 파이프라인")
     parser.add_argument("--keep-work", action="store_true", help="중간 빌드 작업 폴더(out/build-work)를 유지")
     parser.add_argument("--rebuild-wireless", action="store_true", help="(호환용) wireless-mod 소스에서 재빌드 (기본값)")
     parser.add_argument("--use-vendor-wireless", action="store_true", help="wireless-mod 소스 빌드 대신 vendor/wireless-carplay-aa-1.4.zip 검증본 사용")
@@ -439,7 +439,7 @@ def main() -> None:
         rmtree_safe(WORK)
 
     print("\n=== BUILD COMPLETE ===")
-    for name in ("wireless-carplay-aa.zip", "casper-ev-open-vehicle.zip", "CasperEVOpen.apk", "casper.ev.open.zip", "Casper-EV-Open-1.21.zip"):
+    for name in ("wireless-carplay-aa.zip", "casper-ev-open-vehicle.zip", "CasperEVOpen.apk", "casper.ev.open.zip", "Casper-EV-Open-1.22.zip"):
         p = OUT / name
         print(f"  - out/{name:28s} {p.stat().st_size:>10,} bytes")
 

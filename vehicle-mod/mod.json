@@ -1,7 +1,7 @@
 {
   "id": "casper-ev-open-vehicle",
   "name": "Casper EV Open (Vehicle)",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "hmgapi": ">=1.0.0",
   "authors": [
     "Casper EV Open"

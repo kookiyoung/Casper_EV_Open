@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -47,7 +49,9 @@ public class HudBridgeService extends Service {
         int udpPort = HudSender.DEFAULT_UDP_PORT;
         int tcpPort = HudSender.DEFAULT_TCP_PORT;
         int hz = HudSender.DEFAULT_HZ;
-        String transport = "http";
+        String transport = "usb";
+        boolean usbConnected;
+        String usbStatus = "USB 대기 중";
         long seq;
         long txCount;
         long txErrors;
@@ -59,6 +63,9 @@ public class HudBridgeService extends Service {
         int camDistM;
         boolean camSection;
         String lanesJson = "";
+        String gear = "";
+        String sasAngle = "";
+        String turnSignal = "NONE";
         String mediaStatus = "대기 중";
         int lruCount;
     }
@@ -90,6 +97,11 @@ public class HudBridgeService extends Service {
     private volatile long stockLanesAgeMs = -1L;
     private volatile int cachedSpdLimit = 0;
     private volatile String cachedWarnZone = "";
+    private volatile String vehGear = "";
+    private volatile String vehSas = "";
+    private volatile String vehTurnSignal = "NONE";
+    private volatile boolean vehBcwLeft = false;
+    private volatile boolean vehBcwRight = false;
     private long lastVehPollMs = 0L;
 
     // Merged snapshot for UI & change detection
@@ -166,6 +178,8 @@ public class HudBridgeService extends Service {
             snap.tcpPort = cfg.tcpPort;
             snap.hz = cfg.hz;
             snap.transport = cfg.transport;
+            snap.usbConnected = inst.sender.isUsbConnected();
+            snap.usbStatus = inst.sender.getUsbStatusText();
             snap.seq = inst.sender.getSeq();
             snap.txCount = inst.sender.getTxCount();
             snap.txErrors = inst.sender.getTxErrors();
@@ -177,6 +191,9 @@ public class HudBridgeService extends Service {
             snap.camDistM = inst.lastCamDistM;
             snap.camSection = inst.lastCamSection;
             snap.lanesJson = inst.lastLanesJson;
+            snap.gear = inst.vehGear;
+            snap.sasAngle = inst.vehSas;
+            snap.turnSignal = inst.vehTurnSignal;
             snap.mediaStatus = inst.sender.getLastMediaStatus();
             snap.lruCount = inst.sender.getLruCount();
         } else if (ctx != null) {
@@ -190,11 +207,104 @@ public class HudBridgeService extends Service {
                 snap.tcpPort = cfg.tcpPort;
                 snap.hz = cfg.hz;
                 snap.transport = cfg.transport;
+                snap.usbConnected = probe.isUsbConnected();
+                snap.usbStatus = probe.getUsbStatusText();
                 probe.close();
             } catch (Throwable ignored) {
             }
         }
         return snap;
+    }
+
+    static String inspectUsbDevices(Context ctx) {
+        HudBridgeService inst = sInstance;
+        if (inst != null && inst.sender != null) {
+            return inst.sender.getUsbHost().inspectUsbDevices();
+        }
+        if (ctx == null) {
+            return "Context 없음";
+        }
+        HudUsbHost temp = new HudUsbHost(ctx);
+        try {
+            return temp.inspectUsbDevices();
+        } finally {
+            temp.close();
+        }
+    }
+
+    static String requestUsbPermissionAndConnect(Context ctx) {
+        HudBridgeService inst = sInstance;
+        if (inst != null && inst.sender != null) {
+            return inst.sender.getUsbHost().requestPermissionForCandidate(ctx);
+        }
+        if (ctx != null) {
+            start(ctx);
+            HudUsbHost temp = new HudUsbHost(ctx);
+            try {
+                return temp.requestPermissionForCandidate(ctx);
+            } finally {
+                temp.close();
+            }
+        }
+        return "서비스 미실행";
+    }
+
+    static boolean sendCameraFrame(int format, int width, int height, int seq, long sentElapsedMs, byte[] data, int offset, int length) {
+        HudBridgeService inst = sInstance;
+        if (inst != null && inst.sender != null) {
+            return inst.sender.sendCameraFrame(format, width, height, seq, sentElapsedMs, data, offset, length);
+        }
+        return false;
+    }
+
+    static boolean sendPreFramedCamera(byte[] frameBuf, int totalLen) {
+        HudBridgeService inst = sInstance;
+        if (inst != null && inst.sender != null) {
+            return inst.sender.sendPreFramedCamera(frameBuf, totalLen);
+        }
+        return false;
+    }
+
+    static HudUsbHost.CameraAckSnapshot getLastCameraAck() {
+        HudBridgeService inst = sInstance;
+        if (inst != null && inst.sender != null) {
+            return inst.sender.getUsbHost().getLastCameraAck();
+        }
+        return null;
+    }
+
+    static boolean isReverseGearActive() {
+        HudBridgeService inst = sInstance;
+        if (inst == null) {
+            return false;
+        }
+        String g = inst.vehGear;
+        if (g == null || g.length() == 0) {
+            return false;
+        }
+        String u = g.trim().toUpperCase(Locale.US);
+        return "R".equals(u) || "7".equals(u) || u.contains("REV");
+    }
+
+    static String probeCanSignals() {
+        IBinder v = AbstractC0024g.n("casper.ev.open.vehicle");
+        if (v == null) {
+            return "casper.ev.open.vehicle 바인더 미연결 (에뮬레이터 또는 모드 미적재)";
+        }
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            if (!v.transact(12, data, reply, 0)) {
+                return "op=12 호출 실패 (vehicle-mod 1.9.2 이상 필요)";
+            }
+            String out = reply.readString();
+            return (out != null && out.length() > 0) ? out : "(응답 없음)";
+        } catch (Throwable t) {
+            return "CAN 탐색 오류: " + t.getClass().getSimpleName();
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
     }
 
     static void reloadConfig() {
@@ -302,6 +412,33 @@ public class HudBridgeService extends Service {
         }
     };
 
+    private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || sender == null) {
+                return;
+            }
+            String action = intent.getAction();
+            final UsbDevice dev = (UsbDevice) intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                sender.getUsbHost().onDeviceDetached(dev);
+            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
+                    || HudUsbHost.ACTION_USB_PERMISSION.equals(action)) {
+                Handler h = workerHandler;
+                if (h != null) {
+                    h.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (sender != null) {
+                                sender.getUsbHost().ensureConnected(true);
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    };
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -312,6 +449,14 @@ public class HudBridgeService extends Service {
             filter.addAction(ACTION_AA_TBT);
             filter.addAction(ACTION_AA_LANES);
             registerReceiver(aaReceiver, filter);
+        } catch (Throwable ignored) {
+        }
+        try {
+            IntentFilter uFilter = new IntentFilter();
+            uFilter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+            uFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+            uFilter.addAction(HudUsbHost.ACTION_USB_PERMISSION);
+            registerReceiver(usbReceiver, uFilter);
         } catch (Throwable ignored) {
         }
         workerThread = new HandlerThread("casper-hud-bridge", Process.THREAD_PRIORITY_BACKGROUND);
@@ -334,6 +479,10 @@ public class HudBridgeService extends Service {
         }
         try {
             unregisterReceiver(aaReceiver);
+        } catch (Throwable ignored) {
+        }
+        try {
+            unregisterReceiver(usbReceiver);
         } catch (Throwable ignored) {
         }
         if (workerHandler != null) {
@@ -463,7 +612,8 @@ public class HudBridgeService extends Service {
         lastCamSection = camSection;
         lastLanesJson = lanesJson;
 
-        sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson);
+        sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                vehTurnSignal, vehBcwLeft, vehBcwRight);
 
         boolean active = (speedKmh > 0) || !"NONE".equals(dir) || (camLimit > 0) || (lanesJson.length() > 2) || changed;
         if (active) {
@@ -522,6 +672,16 @@ public class HudBridgeService extends Service {
                         cachedSpdLimit = parseIntSafe(val, 0);
                     } else if ("warnZone".equals(k)) {
                         cachedWarnZone = val;
+                    } else if ("gear".equals(k)) {
+                        vehGear = val;
+                    } else if ("sas".equals(k)) {
+                        vehSas = val;
+                    } else if ("turnSignal".equals(k)) {
+                        vehTurnSignal = val.length() > 0 ? val : "NONE";
+                    } else if ("bcwLeft".equals(k)) {
+                        vehBcwLeft = "1".equals(val) || "true".equalsIgnoreCase(val);
+                    } else if ("bcwRight".equals(k)) {
+                        vehBcwRight = "1".equals(val) || "true".equalsIgnoreCase(val);
                     }
                 }
                 if (nl < 0) {

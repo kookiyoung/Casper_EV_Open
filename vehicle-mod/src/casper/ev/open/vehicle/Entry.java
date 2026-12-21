@@ -1136,10 +1136,104 @@ public final class Entry extends ModEntry {
         }
     }
 
+    static volatile boolean canProbeDone = false;
+    static volatile java.lang.reflect.Method turnLeftM = null;
+    static volatile Object turnLeftSvc = null;
+    static volatile java.lang.reflect.Method turnRightM = null;
+    static volatile Object turnRightSvc = null;
+    static volatile java.lang.reflect.Method turnCombinedM = null;
+    static volatile Object turnCombinedSvc = null;
+
+    private static void ensureCanTurnProbe() {
+        if (canProbeDone) {
+            return;
+        }
+        canProbeDone = true;
+        String[] svcNames = {"tm_hscan_service", "com.hkmc.micom.bcm"};
+        for (int s = 0; s < svcNames.length; s++) {
+            try {
+                Object svc = w(svcNames[s]);
+                if (svc == null) {
+                    continue;
+                }
+                java.lang.reflect.Method[] ms = svc.getClass().getMethods();
+                for (int i = 0; i < ms.length; i++) {
+                    java.lang.reflect.Method mth = ms[i];
+                    if (mth.getParameterTypes().length != 0 || mth.getDeclaringClass() == Object.class) {
+                        continue;
+                    }
+                    String low = mth.getName().toLowerCase(java.util.Locale.US);
+                    if (!(low.startsWith("get") || low.startsWith("is"))) {
+                        continue;
+                    }
+                    if ((low.contains("turn") || low.contains("blink") || low.contains("tsig")) && low.contains("left") && turnLeftM == null) {
+                        turnLeftM = mth;
+                        turnLeftSvc = svc;
+                    } else if ((low.contains("turn") || low.contains("blink") || low.contains("tsig")) && low.contains("right") && turnRightM == null) {
+                        turnRightM = mth;
+                        turnRightSvc = svc;
+                    } else if ((low.contains("turnsignal") || low.contains("turnlamp") || low.contains("tsigstatus")) && turnCombinedM == null) {
+                        turnCombinedM = mth;
+                        turnCombinedSvc = svc;
+                    }
+                }
+            } catch (Throwable unused) {
+            }
+        }
+    }
+
+    private static boolean isOnSignal(Object val) {
+        if (val == null) {
+            return false;
+        }
+        if (val instanceof Boolean) {
+            return ((Boolean) val).booleanValue();
+        }
+        if (val instanceof Number) {
+            return ((Number) val).intValue() > 0;
+        }
+        String s = String.valueOf(val).trim().toLowerCase(java.util.Locale.US);
+        return "1".equals(s) || "true".equals(s) || "on".equals(s);
+    }
+
     static String xHud() {
-        StringBuilder sb = new StringBuilder(256);
+        StringBuilder sb = new StringBuilder(320);
         try {
             J0.appendHudKv(sb);
+        } catch (Throwable unused) {
+        }
+        try {
+            Object hscan = w("tm_hscan_service");
+            if (hscan != null) {
+                t(sb, "gear", hscan, "getGearPosition", new Object[0]);
+                t(sb, "sas", hscan, "getSasAngleVal", new Object[0]);
+            }
+            ensureCanTurnProbe();
+            String turnSig = "NONE";
+            if (turnLeftM != null && turnLeftSvc != null && turnRightM != null && turnRightSvc != null) {
+                boolean lOn = isOnSignal(turnLeftM.invoke(turnLeftSvc, new Object[0]));
+                boolean rOn = isOnSignal(turnRightM.invoke(turnRightSvc, new Object[0]));
+                if (lOn && rOn) {
+                    turnSig = "HAZARD";
+                } else if (lOn) {
+                    turnSig = "LEFT";
+                } else if (rOn) {
+                    turnSig = "RIGHT";
+                }
+            } else if (turnCombinedM != null && turnCombinedSvc != null) {
+                Object v = turnCombinedM.invoke(turnCombinedSvc, new Object[0]);
+                if (v instanceof Number) {
+                    int iv = ((Number) v).intValue();
+                    if (iv == 1) {
+                        turnSig = "LEFT";
+                    } else if (iv == 2) {
+                        turnSig = "RIGHT";
+                    } else if (iv == 3) {
+                        turnSig = "HAZARD";
+                    }
+                }
+            }
+            sb.append("turnSignal=").append(turnSig).append('\n');
         } catch (Throwable unused) {
         }
         long currentTimeMillis = System.currentTimeMillis();
@@ -1163,6 +1257,103 @@ public final class Entry extends ModEntry {
         }
         if ((str == null || currentTimeMillis - J >= 4000L) && !dumpRunning) {
             triggerAsyncDump();
+        }
+        return sb.toString();
+    }
+
+    static String xCanProbe() {
+        StringBuilder sb = new StringBuilder(1024);
+        sb.append("[ServiceManager hscan/can/cam/svm]\n");
+        try {
+            String[] svcs = (String[]) Class.forName("android.os.ServiceManager").getMethod("listServices", new Class[0]).invoke(null, new Object[0]);
+            int matched = 0;
+            if (svcs != null) {
+                for (int i = 0; i < svcs.length; i++) {
+                    String n = svcs[i];
+                    if (n == null) {
+                        continue;
+                    }
+                    String low = n.toLowerCase(java.util.Locale.US);
+                    if (low.contains("hscan") || low.contains("can") || low.contains("mux")
+                            || low.contains("cam") || low.contains("svm") || low.contains("avm")
+                            || low.contains("rvc") || low.contains("bcm")) {
+                        sb.append("  ").append(n).append('\n');
+                        matched++;
+                    }
+                }
+            }
+            if (matched == 0) {
+                sb.append("  (none)\n");
+            }
+        } catch (Throwable th) {
+            sb.append("  err=").append(th.getClass().getSimpleName()).append('\n');
+        }
+
+        sb.append("[/dev nodes (hscan/can/video)]\n");
+        try {
+            java.io.File dev = new java.io.File("/dev");
+            String[] names = dev.list();
+            int matched = 0;
+            if (names != null) {
+                for (int i = 0; i < names.length; i++) {
+                    String n = names[i];
+                    String low = n.toLowerCase(java.util.Locale.US);
+                    if (low.startsWith("video") || low.contains("hscan") || low.contains("can") || low.contains("mux")) {
+                        java.io.File f = new java.io.File(dev, n);
+                        sb.append("  /dev/").append(n).append(" r=").append(f.canRead() ? 1 : 0).append('\n');
+                        matched++;
+                    }
+                }
+            }
+            if (matched == 0) {
+                sb.append("  (none)\n");
+            }
+        } catch (Throwable th) {
+            sb.append("  err=").append(th.getClass().getSimpleName()).append('\n');
+        }
+
+        String[] targets = {"tm_hscan_service", "com.hkmc.micom.bcm"};
+        for (int s = 0; s < targets.length; s++) {
+            sb.append('[').append(targets[s]).append(" turn/bcw/gear/sas/cam]\n");
+            try {
+                Object svc = w(targets[s]);
+                if (svc == null) {
+                    sb.append("  (unavailable)\n");
+                    continue;
+                }
+                java.lang.reflect.Method[] ms = svc.getClass().getMethods();
+                int found = 0;
+                for (int i = 0; i < ms.length; i++) {
+                    java.lang.reflect.Method mth = ms[i];
+                    if (mth.getParameterTypes().length != 0 || mth.getDeclaringClass() == Object.class) {
+                        continue;
+                    }
+                    String name = mth.getName();
+                    String low = name.toLowerCase(java.util.Locale.US);
+                    if (!(low.startsWith("get") || low.startsWith("is"))) {
+                        continue;
+                    }
+                    if (low.contains("turn") || low.contains("blink") || low.contains("hazard")
+                            || low.contains("tsig") || low.contains("bcw") || low.contains("bsd")
+                            || low.contains("blind") || low.contains("lca") || low.contains("gear")
+                            || low.contains("sas") || low.contains("steer") || low.contains("rvc")
+                            || low.contains("cam") || low.contains("lamp")) {
+                        sb.append("  ").append(name).append('=');
+                        try {
+                            sb.append(String.valueOf(mth.invoke(svc, new Object[0])));
+                        } catch (Throwable ex) {
+                            sb.append("!").append(ex.getClass().getSimpleName());
+                        }
+                        sb.append('\n');
+                        found++;
+                    }
+                }
+                if (found == 0) {
+                    sb.append("  (no matching getters)\n");
+                }
+            } catch (Throwable th) {
+                sb.append("  err=").append(th.getClass().getSimpleName()).append('\n');
+            }
         }
         return sb.toString();
     }
