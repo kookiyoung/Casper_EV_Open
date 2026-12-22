@@ -37,6 +37,7 @@ public class HudTestActivity extends Activity {
     private float density = 1.0f;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private TextView liveTv;
+    private TextView calTv;
     private TextView simStatusTv;
     private Button enabledBtn;
     private Button hzBtn;
@@ -197,6 +198,82 @@ public class HudTestActivity extends Activity {
             }
         });
         confBox.addView(camLabBtn, marginTopHeight(8, dp(42)));
+
+        TextView calHdr = makeSectionTitle("속도 보정 (등속 GPS 자동 수집 · 개발자 적용)");
+        confBox.addView(calHdr, marginTop(10));
+
+        calTv = new TextView(this);
+        calTv.setTextColor(0xFFE2E8F0);
+        calTv.setTextSize(11.5f);
+        calTv.setLineSpacing(dp(2), 1.0f);
+        calTv.setPadding(dp(8), dp(6), dp(8), dp(6));
+        calTv.setBackgroundDrawable(boxBg(0xFF0B1220, 0xFF334155, 8));
+        confBox.addView(calTv, marginTop(4));
+
+        LinearLayout calRow1 = new LinearLayout(this);
+        calRow1.setOrientation(LinearLayout.HORIZONTAL);
+        Button applyScaleBtn = makeBtn("배율 보정 적용", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).applyCollectedScale());
+                updateLiveView();
+            }
+        });
+        Button applyOffBtn = makeBtn("고정 오프셋 적용", 0xFF0284C7, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).applyCollectedOffset());
+                updateLiveView();
+            }
+        });
+        calRow1.addView(applyScaleBtn, new LinearLayout.LayoutParams(0, dp(36), 1.0f));
+        LinearLayout.LayoutParams c1b = new LinearLayout.LayoutParams(0, dp(36), 1.0f);
+        c1b.leftMargin = dp(6);
+        calRow1.addView(applyOffBtn, c1b);
+        confBox.addView(calRow1, marginTop(6));
+
+        LinearLayout calRow2 = new LinearLayout(this);
+        calRow2.setOrientation(LinearLayout.HORIZONTAL);
+        Button minusBtn = makeBtn("-1 km/h", 0xFF334155, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).adjustManualOffset(-1.0f));
+                updateLiveView();
+            }
+        });
+        Button plusBtn = makeBtn("+1 km/h", 0xFF334155, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).adjustManualOffset(1.0f));
+                updateLiveView();
+            }
+        });
+        Button disableCalBtn = makeBtn("보정 해제", 0xFF475569, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).disableCalibration());
+                updateLiveView();
+            }
+        });
+        Button resetCalBtn = makeBtn("샘플 초기화", 0xFF7F1D1D, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).resetSamples());
+                updateLiveView();
+            }
+        });
+        calRow2.addView(minusBtn, new LinearLayout.LayoutParams(0, dp(34), 0.9f));
+        LinearLayout.LayoutParams c2b = new LinearLayout.LayoutParams(0, dp(34), 0.9f);
+        c2b.leftMargin = dp(4);
+        calRow2.addView(plusBtn, c2b);
+        LinearLayout.LayoutParams c2c = new LinearLayout.LayoutParams(0, dp(34), 1.0f);
+        c2c.leftMargin = dp(4);
+        calRow2.addView(disableCalBtn, c2c);
+        LinearLayout.LayoutParams c2d = new LinearLayout.LayoutParams(0, dp(34), 1.1f);
+        c2d.leftMargin = dp(4);
+        calRow2.addView(resetCalBtn, c2d);
+        confBox.addView(calRow2, marginTop(6));
+
         confScroll.addView(confBox);
         left.addView(confScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
@@ -339,11 +416,23 @@ public class HudTestActivity extends Activity {
         liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF") + "  ·  " + s.hz + "Hz"
                 + "\n연결: " + (s.usbConnected ? "직결됨 (" + s.usbStatus + ")" : s.usbStatus)
                 + "\nTX: " + s.txCount + "건 (seq=" + s.seq + ", err=" + s.txErrors + ")"
-                + "\n속도: " + s.speedKmh + " km/h  ·  소스: " + s.activeSource + "  ·  TBT: " + s.dir + " / " + s.distM + " m"
+                + "\n속도: " + s.speedKmh + " km/h (원본 " + s.rawSpeedKmh + " / " + s.speedSource + ")  ·  소스: " + s.activeSource + "  ·  TBT: " + s.dir + " / " + s.distM + " m"
                 + "\n카메라: " + s.camLimit + " km/h / " + s.camDistM + " m" + (s.camSection ? " [구간]" : "")
                 + "\n차로: " + (laneInfo.length() > 48 ? laneInfo.substring(0, 48) + "..." : laneInfo)
                 + "\nCAN: " + gearSas
                 + "\n미디어: " + s.mediaStatus + " (LRU " + s.lruCount + "/64)");
+        if (calTv != null) {
+            String gpsStr = s.gpsFresh && s.gpsSpeedKmh >= 0f
+                    ? String.format("%.1f km/h", Float.valueOf(s.gpsSpeedKmh))
+                    : "수신 대기";
+            String curCal = s.calEnabled
+                    ? String.format("ON (×%.4f %+.1f km/h)", Float.valueOf(s.calScale), Float.valueOf(s.calOffset))
+                    : "OFF (원본 계기판 속도)";
+            calTv.setText(String.format("원본: %d km/h · GPS: %s · 출력: %d km/h\n현재 보정: %s\n등속 수집: %d건 (권장 배율 ×%.4f / 평균차 %+.1f km/h)\n%s",
+                    Integer.valueOf(s.rawSpeedKmh), gpsStr, Integer.valueOf(s.speedKmh),
+                    curCal, Integer.valueOf(s.calSampleCount), Float.valueOf(s.calRecScale),
+                    Float.valueOf(s.calRecOffset), s.calBandSummary));
+        }
     }
 
     private void setStatus(String msg) {

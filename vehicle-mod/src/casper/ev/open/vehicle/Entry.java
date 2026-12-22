@@ -1261,14 +1261,432 @@ public final class Entry extends ModEntry {
         return sb.toString();
     }
 
+    static volatile boolean clusterSpdProbeDone = false;
+    static volatile java.lang.reflect.Method clusterSpdM = null;
+    static volatile Object clusterSpdSvc = null;
+    static volatile String clusterSpdName = "";
+
+    private static void ensureClusterSpeedProbe() {
+        if (clusterSpdProbeDone) {
+            return;
+        }
+        clusterSpdProbeDone = true;
+        String[] svcNames = {"com.hkmc.micom.cluster", "tm_hscan_service"};
+        String[] preferred = {
+                "getclusterspeed", "getdisplayspeed", "getcludisspd", "getdisspd",
+                "getvehiclespeed", "getcarspeed", "getspeed"
+        };
+        for (int s = 0; s < svcNames.length; s++) {
+            try {
+                Object svc = w(svcNames[s]);
+                if (svc == null) {
+                    continue;
+                }
+                java.lang.reflect.Method[] ms = svc.getClass().getMethods();
+                java.lang.reflect.Method best = null;
+                int bestRank = 999;
+                for (int i = 0; i < ms.length; i++) {
+                    java.lang.reflect.Method mth = ms[i];
+                    if (mth.getParameterTypes().length != 0 || mth.getDeclaringClass() == Object.class) {
+                        continue;
+                    }
+                    Class<?> rt = mth.getReturnType();
+                    if (!rt.isPrimitive() && !Number.class.isAssignableFrom(rt)) {
+                        continue;
+                    }
+                    if (rt == Boolean.TYPE || rt == Void.TYPE) {
+                        continue;
+                    }
+                    String low = mth.getName().toLowerCase(java.util.Locale.US);
+                    if (!(low.startsWith("get"))) {
+                        continue;
+                    }
+                    if (low.contains("dist") || low.contains("limit") || low.contains("unit")
+                            || low.contains("avg") || low.contains("max") || low.contains("gear")
+                            || low.contains("warn") || low.contains("overspeed")) {
+                        continue;
+                    }
+                    if (!(low.contains("speed") || low.contains("spd"))) {
+                        continue;
+                    }
+                    int rank = 100;
+                    for (int p = 0; p < preferred.length; p++) {
+                        if (low.equals(preferred[p]) || low.contains(preferred[p])) {
+                            rank = p;
+                            break;
+                        }
+                    }
+                    if (rank < bestRank) {
+                        bestRank = rank;
+                        best = mth;
+                    }
+                }
+                if (best != null) {
+                    clusterSpdM = best;
+                    clusterSpdSvc = svc;
+                    clusterSpdName = svcNames[s] + "." + best.getName();
+                    return;
+                }
+            } catch (Throwable unused) {
+            }
+        }
+    }
+
+    static String xClusterSpeed() {
+        try {
+            ensureClusterSpeedProbe();
+            if (clusterSpdM != null && clusterSpdSvc != null) {
+                Object v = clusterSpdM.invoke(clusterSpdSvc, new Object[0]);
+                if (v instanceof Number) {
+                    float f = ((Number) v).floatValue();
+                    if (!Float.isNaN(f) && f >= 0.0f && f <= 399.0f) {
+                        return clusterSpdName + "=" + f;
+                    }
+                }
+            }
+        } catch (Throwable unused) {
+        }
+        return "none=-1";
+    }
+
+    private static String dumpBinderBounded(final String svcName, final int maxChars, long timeoutMs) {
+        try {
+            final IBinder iBinder = (IBinder) w(svcName);
+            if (iBinder == null) {
+                return null;
+            }
+            final ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+            final StringBuilder out = new StringBuilder(Math.min(maxChars, 2048));
+            Thread writer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                        iBinder.dump(pipe[1].getFileDescriptor(), new String[0]);
+                    } catch (Throwable unused) {
+                    } finally {
+                        try {
+                            pipe[1].close();
+                        } catch (Throwable unused2) {
+                        }
+                    }
+                }
+            }, "evl-prb-w");
+            writer.setDaemon(true);
+            Thread reader = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    BufferedReader br = null;
+                    try {
+                        br = new BufferedReader(new InputStreamReader(new ParcelFileDescriptor.AutoCloseInputStream(pipe[0]), "UTF-8"), 2048);
+                        char[] buf = new char[1024];
+                        int n;
+                        while (out.length() < maxChars && (n = br.read(buf, 0, Math.min(buf.length, maxChars - out.length()))) > 0) {
+                            synchronized (out) {
+                                out.append(buf, 0, n);
+                            }
+                        }
+                    } catch (Throwable unused) {
+                    } finally {
+                        if (br != null) {
+                            try {
+                                br.close();
+                            } catch (Throwable unused2) {
+                            }
+                        } else {
+                            try {
+                                pipe[0].close();
+                            } catch (Throwable unused2) {
+                            }
+                        }
+                    }
+                }
+            }, "evl-prb-r");
+            reader.setDaemon(true);
+            writer.start();
+            reader.start();
+            try {
+                reader.join(timeoutMs);
+            } catch (InterruptedException ignored) {
+            }
+            if (reader.isAlive()) {
+                try {
+                    pipe[0].close();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    pipe[1].close();
+                } catch (Throwable ignored) {
+                }
+            }
+            synchronized (out) {
+                return out.toString();
+            }
+        } catch (Throwable unused) {
+            return null;
+        }
+    }
+
+    private static String formatCanKey(Object k) {
+        if (k instanceof Number) {
+            long v = ((Number) k).longValue();
+            if (v >= 0L && v <= 0x1FFFFFFFL) {
+                return String.format(java.util.Locale.US, "0x%03X", Long.valueOf(v));
+            }
+        }
+        return String.valueOf(k);
+    }
+
+    private static boolean matchesCanFieldOrType(String lowName, String lowType) {
+        String s = lowName + " " + lowType;
+        return s.contains("can") || s.contains("hscan") || s.contains("mgr") || s.contains("manager")
+                || s.contains("collect") || s.contains("frame") || s.contains("table")
+                || s.contains("map") || s.contains("list") || s.contains("sig") || s.contains("data")
+                || s.contains("lamp") || s.contains("turn") || s.contains("wiper")
+                || s.contains("light") || s.contains("illum") || s.contains("cgw") || s.contains("bcm");
+    }
+
+    private static boolean matchesCanMethod(String low) {
+        return low.contains("can") || low.contains("collect") || low.contains("raw")
+                || low.contains("frame") || low.contains("sig") || low.contains("wiper")
+                || low.contains("wash") || low.contains("light") || low.contains("illum")
+                || low.contains("day") || low.contains("night") || low.contains("tail")
+                || low.contains("head") || low.contains("beam") || low.contains("turn")
+                || low.contains("blink") || low.contains("hazard");
+    }
+
+    private static boolean matchesProbeGetter(String low) {
+        return low.contains("turn") || low.contains("blink") || low.contains("hazard")
+                || low.contains("tsig") || low.contains("bcw") || low.contains("bsd")
+                || low.contains("blind") || low.contains("lca") || low.contains("gear")
+                || low.contains("sas") || low.contains("steer") || low.contains("rvc")
+                || low.contains("cam") || low.contains("svm") || low.contains("avm")
+                || low.contains("lamp") || low.contains("light") || low.contains("illum")
+                || low.contains("day") || low.contains("night") || low.contains("tail")
+                || low.contains("head") || low.contains("beam") || low.contains("wiper")
+                || low.contains("wash") || low.contains("rain") || low.contains("speed")
+                || low.contains("spd") || low.contains("vel") || low.contains("can")
+                || low.contains("hscan") || low.contains("collect") || low.contains("id");
+    }
+
+    private static void appendCanCollectionSummary(StringBuilder sb, Object obj, int depth, IdentityHashMap<Object, Boolean> visited) {
+        if (obj == null || depth > 2 || sb.length() > 20000) {
+            return;
+        }
+        if (visited.containsKey(obj)) {
+            return;
+        }
+        visited.put(obj, Boolean.TRUE);
+        String indent = depth == 0 ? "  " : (depth == 1 ? "    " : "      ");
+
+        if (obj instanceof Map) {
+            Map<?, ?> m = (Map<?, ?>) obj;
+            sb.append(indent).append("Map size=").append(m.size()).append(" keys=[");
+            int cnt = 0;
+            for (Object k : m.keySet()) {
+                if (cnt >= 100) {
+                    sb.append(", ...");
+                    break;
+                }
+                if (cnt > 0) {
+                    sb.append(", ");
+                }
+                sb.append(formatCanKey(k));
+                cnt++;
+            }
+            sb.append("]\n");
+            return;
+        }
+        if (obj instanceof android.util.SparseArray) {
+            android.util.SparseArray<?> sa = (android.util.SparseArray<?>) obj;
+            sb.append(indent).append("SparseArray size=").append(sa.size()).append(" keys=[");
+            int lim = Math.min(sa.size(), 100);
+            for (int i = 0; i < lim; i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(String.format(java.util.Locale.US, "0x%03X", Integer.valueOf(sa.keyAt(i))));
+            }
+            if (sa.size() > lim) {
+                sb.append(", ...");
+            }
+            sb.append("]\n");
+            return;
+        }
+        if (obj instanceof android.util.SparseIntArray) {
+            android.util.SparseIntArray sia = (android.util.SparseIntArray) obj;
+            sb.append(indent).append("SparseIntArray size=").append(sia.size()).append(" keys=[");
+            int lim = Math.min(sia.size(), 100);
+            for (int i = 0; i < lim; i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(String.format(java.util.Locale.US, "0x%03X", Integer.valueOf(sia.keyAt(i))));
+            }
+            if (sia.size() > lim) {
+                sb.append(", ...");
+            }
+            sb.append("]\n");
+            return;
+        }
+        if (obj instanceof android.util.SparseBooleanArray) {
+            android.util.SparseBooleanArray sba = (android.util.SparseBooleanArray) obj;
+            sb.append(indent).append("SparseBooleanArray size=").append(sba.size()).append(" keys=[");
+            int lim = Math.min(sba.size(), 100);
+            for (int i = 0; i < lim; i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(String.format(java.util.Locale.US, "0x%03X", Integer.valueOf(sba.keyAt(i))));
+            }
+            if (sba.size() > lim) {
+                sb.append(", ...");
+            }
+            sb.append("]\n");
+            return;
+        }
+        if (obj instanceof java.util.Collection) {
+            java.util.Collection<?> col = (java.util.Collection<?>) obj;
+            sb.append(indent).append("Collection size=").append(col.size()).append(" items=[");
+            int cnt = 0;
+            for (Object item : col) {
+                if (cnt >= 60) {
+                    sb.append(", ...");
+                    break;
+                }
+                if (cnt > 0) {
+                    sb.append(", ");
+                }
+                sb.append(formatCanKey(item));
+                cnt++;
+            }
+            sb.append("]\n");
+            return;
+        }
+        if (obj instanceof int[]) {
+            int[] arr = (int[]) obj;
+            sb.append(indent).append("int[] len=").append(arr.length).append(" vals=[");
+            int lim = Math.min(arr.length, 80);
+            for (int i = 0; i < lim; i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(String.format(java.util.Locale.US, "0x%03X", Integer.valueOf(arr[i])));
+            }
+            if (arr.length > lim) {
+                sb.append(", ...");
+            }
+            sb.append("]\n");
+            return;
+        }
+
+        if (depth >= 2) {
+            return;
+        }
+
+        Class<?> cls = obj.getClass();
+        while (cls != null && cls != Object.class && sb.length() <= 20000) {
+            Field[] fields;
+            try {
+                fields = cls.getDeclaredFields();
+            } catch (Throwable ignored) {
+                break;
+            }
+            for (int i = 0; i < fields.length && sb.length() <= 20000; i++) {
+                Field f = fields[i];
+                if (Modifier.isStatic(f.getModifiers())) {
+                    continue;
+                }
+                String fn = f.getName();
+                String lowName = fn.toLowerCase(java.util.Locale.US);
+                Class<?> ft = f.getType();
+                String ftSimple = ft.getSimpleName();
+                String lowType = ft.getName().toLowerCase(java.util.Locale.US);
+                if (ft.isPrimitive()) {
+                    if ((ft == Boolean.TYPE || ft == Integer.TYPE)
+                            && (lowName.contains("can") || lowName.contains("collect") || lowName.contains("id")
+                            || lowName.contains("lamp") || lowName.contains("turn") || lowName.contains("wiper")
+                            || lowName.contains("light") || lowName.contains("illum"))) {
+                        try {
+                            f.setAccessible(true);
+                            sb.append(indent).append(fn).append(" (").append(ftSimple).append(")=").append(String.valueOf(f.get(obj))).append('\n');
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    continue;
+                }
+                if (!matchesCanFieldOrType(lowName, lowType)) {
+                    continue;
+                }
+                Object val;
+                try {
+                    f.setAccessible(true);
+                    val = f.get(obj);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (val == null) {
+                    continue;
+                }
+                sb.append(indent).append(fn).append(" (").append(val.getClass().getSimpleName()).append("):\n");
+                if (val instanceof Map || val instanceof android.util.SparseArray
+                        || val instanceof android.util.SparseIntArray || val instanceof android.util.SparseBooleanArray
+                        || val instanceof java.util.Collection || val instanceof int[]) {
+                    appendCanCollectionSummary(sb, val, depth + 1, visited);
+                } else {
+                    String valClsName = val.getClass().getName();
+                    if (valClsName.startsWith("com.hkmc.") || lowName.contains("can") || lowName.contains("mgr") || lowName.contains("manager")) {
+                        try {
+                            Method[] subMs = val.getClass().getDeclaredMethods();
+                            int shown = 0;
+                            StringBuilder msb = new StringBuilder();
+                            for (int m = 0; m < subMs.length && shown < 30; m++) {
+                                if (Modifier.isPublic(subMs[m].getModifiers())) {
+                                    if (shown > 0) {
+                                        msb.append(", ");
+                                    }
+                                    msb.append(subMs[m].getName()).append('(').append(subMs[m].getParameterTypes().length).append(')');
+                                    shown++;
+                                }
+                            }
+                            if (shown > 0) {
+                                sb.append(indent).append("  methods[").append(shown).append("]: ").append(msb.toString()).append('\n');
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        appendCanCollectionSummary(sb, val, depth + 1, visited);
+                    }
+                }
+            }
+            cls = cls.getSuperclass();
+        }
+    }
+
+    private static void appendServiceDescriptor(StringBuilder sb, Object svc) {
+        if (svc == null) {
+            return;
+        }
+        sb.append("  class=").append(svc.getClass().getName());
+        if (svc instanceof IBinder) {
+            try {
+                String desc = ((IBinder) svc).getInterfaceDescriptor();
+                if (desc != null && desc.length() > 0) {
+                    sb.append(" desc=").append(desc);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        sb.append('\n');
+    }
+
     static String xCanProbe() {
-        StringBuilder sb = new StringBuilder(1024);
-        sb.append("[ServiceManager hscan/can/cam/svm]\n");
+        StringBuilder sb = new StringBuilder(2048);
+        sb.append("[ServiceManager hscan/can/cam/svm/micom]\n");
         try {
             String[] svcs = (String[]) Class.forName("android.os.ServiceManager").getMethod("listServices", new Class[0]).invoke(null, new Object[0]);
             int matched = 0;
             if (svcs != null) {
-                for (int i = 0; i < svcs.length; i++) {
+                for (int i = 0; i < svcs.length && matched < 40; i++) {
                     String n = svcs[i];
                     if (n == null) {
                         continue;
@@ -1276,7 +1694,8 @@ public final class Entry extends ModEntry {
                     String low = n.toLowerCase(java.util.Locale.US);
                     if (low.contains("hscan") || low.contains("can") || low.contains("mux")
                             || low.contains("cam") || low.contains("svm") || low.contains("avm")
-                            || low.contains("rvc") || low.contains("bcm")) {
+                            || low.contains("rvc") || low.contains("bcm") || low.contains("micom")
+                            || low.contains("light") || low.contains("illum") || low.contains("rearcam")) {
                         sb.append("  ").append(n).append('\n');
                         matched++;
                     }
@@ -1312,19 +1731,86 @@ public final class Entry extends ModEntry {
             sb.append("  err=").append(th.getClass().getSimpleName()).append('\n');
         }
 
-        String[] targets = {"tm_hscan_service", "com.hkmc.micom.bcm"};
-        for (int s = 0; s < targets.length; s++) {
-            sb.append('[').append(targets[s]).append(" turn/bcw/gear/sas/cam]\n");
+        sb.append("[media.rearcamera / media.camera]\n");
+        String[] mediaTargets = {"media.rearcamera", "media.camera"};
+        for (int i = 0; i < mediaTargets.length && sb.length() < 22000; i++) {
+            String mn = mediaTargets[i];
+            sb.append("  -- ").append(mn).append(" --\n");
             try {
-                Object svc = w(targets[s]);
+                Object mSvc = w(mn);
+                if (mSvc == null) {
+                    sb.append("  (unavailable)\n");
+                    continue;
+                }
+                appendServiceDescriptor(sb, mSvc);
+                String dump = dumpBinderBounded(mn, 1400, 1500L);
+                if (dump != null && dump.trim().length() > 0) {
+                    sb.append(dump.trim()).append('\n');
+                } else {
+                    sb.append("  (no dump)\n");
+                }
+            } catch (Throwable th) {
+                sb.append("  err=").append(th.getClass().getSimpleName()).append('\n');
+            }
+        }
+
+        sb.append("[tm_hscan_service CanManager & CAN IDs]\n");
+        try {
+            Object hscanSvc = w("tm_hscan_service");
+            if (hscanSvc == null) {
+                sb.append("  (unavailable)\n");
+            } else {
+                appendServiceDescriptor(sb, hscanSvc);
+                Method[] hms = hscanSvc.getClass().getMethods();
+                int shown = 0;
+                StringBuilder msb = new StringBuilder();
+                for (int i = 0; i < hms.length && shown < 60; i++) {
+                    Method mth = hms[i];
+                    if (mth.getDeclaringClass() == Object.class) {
+                        continue;
+                    }
+                    String low = mth.getName().toLowerCase(java.util.Locale.US);
+                    if (matchesCanMethod(low)) {
+                        if (shown > 0) {
+                            msb.append(", ");
+                        }
+                        msb.append(mth.getName()).append('(').append(mth.getParameterTypes().length).append(')');
+                        shown++;
+                    }
+                }
+                if (shown > 0) {
+                    sb.append("  methods[").append(shown).append("]: ").append(msb.toString()).append('\n');
+                }
+                appendCanCollectionSummary(sb, hscanSvc, 0, new IdentityHashMap<Object, Boolean>());
+            }
+        } catch (Throwable th) {
+            sb.append("  err=").append(th.getClass().getSimpleName()).append('\n');
+        }
+
+        String[] targets = {
+            "com.hkmc.micom.hscanmicomservice",
+            "com.hkmc.micom.system",
+            "com.hkmc.micom.cluster",
+            "tm_hscan_service",
+            "com.hkmc.micom.bcm",
+            "com.hkmc.micom.datc"
+        };
+        for (int s = 0; s < targets.length && sb.length() < 23000; s++) {
+            String svcName = targets[s];
+            sb.append('[').append(svcName).append(" expanded]\n");
+            try {
+                Object svc = w(svcName);
                 if (svc == null) {
                     sb.append("  (unavailable)\n");
                     continue;
                 }
-                java.lang.reflect.Method[] ms = svc.getClass().getMethods();
+                appendServiceDescriptor(sb, svc);
+                boolean deepList = "com.hkmc.micom.hscanmicomservice".equals(svcName)
+                        || "com.hkmc.micom.system".equals(svcName);
+                Method[] ms = svc.getClass().getMethods();
                 int found = 0;
-                for (int i = 0; i < ms.length; i++) {
-                    java.lang.reflect.Method mth = ms[i];
+                for (int i = 0; i < ms.length && sb.length() < 23000; i++) {
+                    Method mth = ms[i];
                     if (mth.getParameterTypes().length != 0 || mth.getDeclaringClass() == Object.class) {
                         continue;
                     }
@@ -1333,11 +1819,7 @@ public final class Entry extends ModEntry {
                     if (!(low.startsWith("get") || low.startsWith("is"))) {
                         continue;
                     }
-                    if (low.contains("turn") || low.contains("blink") || low.contains("hazard")
-                            || low.contains("tsig") || low.contains("bcw") || low.contains("bsd")
-                            || low.contains("blind") || low.contains("lca") || low.contains("gear")
-                            || low.contains("sas") || low.contains("steer") || low.contains("rvc")
-                            || low.contains("cam") || low.contains("lamp")) {
+                    if (matchesProbeGetter(low)) {
                         sb.append("  ").append(name).append('=');
                         try {
                             sb.append(String.valueOf(mth.invoke(svc, new Object[0])));
@@ -1351,9 +1833,39 @@ public final class Entry extends ModEntry {
                 if (found == 0) {
                     sb.append("  (no matching getters)\n");
                 }
+                if (deepList) {
+                    Method[] dms = svc.getClass().getDeclaredMethods();
+                    int sigCount = 0;
+                    StringBuilder sigSb = new StringBuilder();
+                    for (int i = 0; i < dms.length && sigCount < 45; i++) {
+                        Method mth = dms[i];
+                        if (!Modifier.isPublic(mth.getModifiers())) {
+                            continue;
+                        }
+                        if (sigCount > 0) {
+                            sigSb.append(", ");
+                        }
+                        sigSb.append(mth.getName()).append('(').append(mth.getParameterTypes().length).append(')');
+                        sigCount++;
+                    }
+                    if (sigCount > 0) {
+                        sb.append("  declaredMethods[").append(sigCount).append("]: ").append(sigSb.toString()).append('\n');
+                    } else if (svc.getClass().getName().contains("BinderProxy")) {
+                        String dump = dumpBinderBounded(svcName, 1200, 1500L);
+                        if (dump != null && dump.trim().length() > 0) {
+                            sb.append("  dump:\n").append(dump.trim()).append('\n');
+                        } else {
+                            sb.append("  (BinderProxy, no dump)\n");
+                        }
+                    }
+                }
             } catch (Throwable th) {
                 sb.append("  err=").append(th.getClass().getSimpleName()).append('\n');
             }
+        }
+        if (sb.length() > 24000) {
+            sb.setLength(24000);
+            sb.append("\n[truncated]\n");
         }
         return sb.toString();
     }

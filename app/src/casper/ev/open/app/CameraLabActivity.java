@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.hardware.Camera;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
@@ -34,9 +35,11 @@ import java.io.FileReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -79,6 +82,7 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
     private TextView previewHintTv;
     private TextView benchTv;
     private TextView logTv;
+    private ScrollView logScroll;
     private Button camStartBtn;
     private Button streamToggleBtn;
     private Button formatBtn;
@@ -86,14 +90,23 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
     private Button captureModeBtn;
     private Button camIdBtn;
 
-    private final Object camLock = new Object();
-    private Camera camera;
+    private static final long STAGE_TIMEOUT_MS = 3000L;
+    private HandlerThread camThread;
+    private Handler camHandler;
+    private final AtomicInteger camSessionGen = new AtomicInteger(0);
+    private volatile Camera camera;
     private int selectedCamId = 0;
     private int cameraCount = 0;
     private int previewW = 640;
     private int previewH = 480;
     private volatile boolean previewRunning = false;
+    private volatile boolean cameraBusy = false;
+    private volatile boolean camHalInFlight = false;
+    private volatile String currentCamStage = "";
+    private volatile boolean firstFrameLogged = false;
     private volatile boolean streamingToS9 = false;
+    private final ArrayList<String> logLines = new ArrayList<String>();
+    private Runnable activeTimeoutRunnable;
 
     // Benchmark config — default to ZERO-COPY SAMPLED RGB565 (no JPEG encode/decode)
     private volatile int txFormat = HudUsbHost.CAM_FMT_RGB565; // 3=RGB565(Zero-Copy), 2=NV21, 1=JPEG75
@@ -267,8 +280,8 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
         camStartBtn = makeBtn("1단계: Camera 시작", 0xFF065F46, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (previewRunning) {
-                    releaseCameraSafely("사용자 중지");
+                if (previewRunning || cameraBusy) {
+                    releaseCameraSafely(previewRunning ? "사용자 중지" : "사용자 시작 중단");
                 } else {
                     startCameraPreview();
                 }
@@ -279,11 +292,11 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
             public void onClick(View v) {
                 int max = Math.max(1, cameraCount);
                 selectedCamId = (selectedCamId + 1) % max;
-                updateButtons();
-                if (previewRunning) {
-                    releaseCameraSafely("카메라 ID 변경");
-                    startCameraPreview();
+                if (previewRunning || cameraBusy) {
+                    releaseCameraSafely("카메라 ID 변경 -> " + selectedCamId);
                 }
+                appendLog("카메라 ID 선택: " + selectedCamId + "/" + max + " ('1단계: Camera 시작'을 눌러 실행)");
+                updateButtons();
             }
         });
         row1.addView(camStartBtn, new LinearLayout.LayoutParams(0, dp(36), 1.3f));
@@ -301,7 +314,7 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
                 streamingToS9 = !streamingToS9;
                 resetBenchStats();
                 updateButtons();
-                if (streamingToS9 && !previewRunning) {
+                if (streamingToS9 && !previewRunning && !cameraBusy) {
                     startCameraPreview();
                 }
                 if (!streamingToS9) {
@@ -372,15 +385,20 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
         Button probeCanBtn = makeBtn("CAN·hscan_mux 탐색", 0xFF4338CA, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                setLogText("CAN / hscan_mux 탐색 중...");
+                setLogText("CAN / hscan_mux / media.rearcamera 심층 탐색 중...");
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
                         final String res = HudBridgeService.probeCanSignals();
+                        final String savedPath = saveCanProbeLog(res);
                         uiHandler.post(new Runnable() {
                             @Override
                             public void run() {
-                                setLogText(res);
+                                if (savedPath != null) {
+                                    setLogText(res + "\n[저장 완료] " + savedPath);
+                                } else {
+                                    setLogText(res);
+                                }
                             }
                         });
                     }
@@ -393,7 +411,7 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
         row4.addView(probeCanBtn, r4b);
         right.addView(row4, marginTop(6));
 
-        ScrollView logScroll = new ScrollView(this);
+        logScroll = new ScrollView(this);
         logTv = new TextView(this);
         logTv.setTextColor(0xFF93C5FD);
         logTv.setTextSize(11.0f);
@@ -409,6 +427,7 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
         root.addView(body, bodyLp);
         setContentView(root);
 
+        ensureCamHandler();
         updateButtons();
         setLogText(probeCamerasAndVideoNodes());
         updateBenchText();
@@ -439,8 +458,10 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
 
     @Override
     protected void onDestroy() {
+        clearStageTimeout();
         releaseCameraSafely("onDestroy 안전 해제");
         stopStreamWorker();
+        quitCamThread();
         super.onDestroy();
     }
 
@@ -464,111 +485,397 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
     @Override
     public void onSurfaceTextureUpdated(SurfaceTexture surface) {
         // Zero-copy GPU frame rendered directly to TextureView
+        if (!firstFrameLogged && previewRunning) {
+            firstFrameLogged = true;
+            appendLog("[프레임 수신] 첫 영상 프레임 도착 (" + previewW + "x" + previewH + ")");
+        }
+    }
+
+    private synchronized void ensureCamHandler() {
+        if (camThread == null || !camThread.isAlive()) {
+            camThread = new HandlerThread("casper-cam-hal");
+            camThread.start();
+            camHandler = new Handler(camThread.getLooper());
+        }
+    }
+
+    private synchronized void quitCamThread() {
+        final HandlerThread ht = camThread;
+        final Handler h = camHandler;
+        camThread = null;
+        camHandler = null;
+        if (ht != null) {
+            if (camHalInFlight || h == null) {
+                try {
+                    ht.quit();
+                } catch (Throwable ignored) {
+                }
+            } else {
+                h.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            ht.quitSafely();
+                        } catch (Throwable ignored) {
+                            try {
+                                ht.quit();
+                            } catch (Throwable ignored2) {
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    private void armStageTimeout(final int gen, final String stageName) {
+        currentCamStage = stageName;
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (activeTimeoutRunnable != null) {
+                    uiHandler.removeCallbacks(activeTimeoutRunnable);
+                }
+                Runnable timeout = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (camSessionGen.get() == gen && (cameraBusy || camHalInFlight)) {
+                            appendLog("[타임아웃 경고] 3초 이상 응답 없음 (" + stageName + ") — HAL 블로킹 의심. '즉시 해제' 버튼으로 중단 가능");
+                            if (previewHintTv != null) {
+                                previewHintTv.setText("경고: " + stageName + " 3초 초과 응답 없음\n'즉시 해제' 버튼을 눌러 중단하세요");
+                                previewHintTv.setVisibility(View.VISIBLE);
+                            }
+                            updateButtons();
+                        }
+                    }
+                };
+                activeTimeoutRunnable = timeout;
+                uiHandler.postDelayed(timeout, STAGE_TIMEOUT_MS);
+            }
+        });
+    }
+
+    private void clearStageTimeout() {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (activeTimeoutRunnable != null) {
+                    uiHandler.removeCallbacks(activeTimeoutRunnable);
+                    activeTimeoutRunnable = null;
+                }
+            }
+        });
+    }
+
+    private boolean isSessionCancelled(int gen) {
+        return camSessionGen.get() != gen || isFinishing();
+    }
+
+    private void postHintAndButtons(final String hintText, final boolean showHint) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (previewHintTv != null) {
+                    if (hintText != null) {
+                        previewHintTv.setText(hintText);
+                    }
+                    previewHintTv.setVisibility(showHint ? View.VISIBLE : View.GONE);
+                }
+                updateButtons();
+            }
+        });
     }
 
     private void startCameraPreview() {
         if (HudBridgeService.isReverseGearActive()) {
-            setLogText("[안전 가드] 후진 기어(R) 상태에서는 순정 후방카메라 보호를 위해 Camera를 열지 않습니다.");
+            appendLog("[안전 가드] 후진 기어(R) 상태에서는 순정 후방카메라 보호를 위해 Camera를 열지 않습니다.");
             return;
         }
-        SurfaceTexture st = activeSurfaceTexture != null ? activeSurfaceTexture : previewView.getSurfaceTexture();
+        final SurfaceTexture st = activeSurfaceTexture != null
+                ? activeSurfaceTexture
+                : (previewView != null ? previewView.getSurfaceTexture() : null);
         if (st == null) {
-            setLogText("SurfaceTexture 준비 대기 중입니다. 잠시 후 다시 눌러 주세요.");
+            appendLog("SurfaceTexture 준비 대기 중입니다. 잠시 후 다시 눌러 주세요.");
             return;
         }
-        synchronized (camLock) {
-            releaseCameraLocked();
-            try {
-                Camera cam = Camera.open(selectedCamId);
-                if (cam == null) {
-                    setLogText("Camera.open(" + selectedCamId + ") 반환값 null");
-                    return;
-                }
-                Camera.Parameters params = cam.getParameters();
-                List<Camera.Size> sizes = params.getSupportedPreviewSizes();
-                Camera.Size chosen = pickBestPreviewSize(sizes, 640, 480);
-                if (chosen != null) {
-                    previewW = chosen.width;
-                    previewH = chosen.height;
-                    params.setPreviewSize(previewW, previewH);
-                } else {
-                    Camera.Size cur = params.getPreviewSize();
-                    if (cur != null) {
-                        previewW = cur.width;
-                        previewH = cur.height;
-                    }
-                }
-                try {
-                    params.setPreviewFormat(ImageFormat.NV21);
-                } catch (Throwable ignored) {
-                }
-                try {
-                    cam.setParameters(params);
-                } catch (Throwable ignored) {
-                }
-
-                // Zero-copy GPU SurfaceTexture target
-                cam.setPreviewTexture(st);
-
-                // Pre-allocate 2 zero-GC NV21 callback buffers for Stage 2 benchmark
-                int bufBytes = (previewW * previewH * ImageFormat.getBitsPerPixel(ImageFormat.NV21)) / 8;
-                if (bufBytes > 0) {
-                    cam.addCallbackBuffer(new byte[bufBytes]);
-                    cam.addCallbackBuffer(new byte[bufBytes]);
-                    cam.setPreviewCallbackWithBuffer(previewCallback);
-                }
-
-                cam.startPreview();
-                camera = cam;
-                previewRunning = true;
-                previewHintTv.setVisibility(View.GONE);
-                setLogText("Camera(" + selectedCamId + ") Zero-Copy GPU 프리뷰 시작 (" + previewW + "x" + previewH + " NV21)");
-            } catch (Throwable t) {
-                releaseCameraLocked();
-                Log.w(TAG, "Camera open/start failed", t);
-                setLogText("Camera(" + selectedCamId + ") 열기 실패: " + t.getClass().getSimpleName() + " - " + t.getMessage());
-            }
+        if (cameraBusy) {
+            appendLog("이미 카메라 시작 작업이 진행 중입니다. 중단하려면 '즉시 해제'를 누르세요.");
+            return;
         }
-        updateButtons();
+
+        final int gen = camSessionGen.incrementAndGet();
+        final int camId = selectedCamId;
+        cameraBusy = true;
+        previewRunning = false;
+        firstFrameLogged = false;
+        postHintAndButtons("Camera(" + camId + ") 초기화 중...", true);
+
+        ensureCamHandler();
+        Handler h = camHandler;
+        if (h == null) {
+            cameraBusy = false;
+            appendLog("[실패] 카메라 백그라운드 스레드 생성 실패");
+            postHintAndButtons("카메라 스레드 오류", true);
+            return;
+        }
+
+        h.post(new Runnable() {
+            @Override
+            public void run() {
+                runCameraStartSequence(gen, camId, st);
+            }
+        });
     }
 
-    private void releaseCameraSafely(String reason) {
+    private void runCameraStartSequence(final int gen, final int camId, SurfaceTexture st) {
+        long t0 = SystemClock.elapsedRealtime();
+        try {
+            if (camera != null) {
+                releaseCameraDirectly("재시작 전 정리");
+            }
+            if (isSessionCancelled(gen)) {
+                return;
+            }
+
+            // Stage 1: Camera.open()
+            armStageTimeout(gen, "1) open 시작");
+            appendLog("1) open 시작 (Cam ID: " + camId + ")");
+            camHalInFlight = true;
+            Camera cam = Camera.open(camId);
+            camHalInFlight = false;
+
+            if (cam == null) {
+                clearStageTimeout();
+                cameraBusy = false;
+                appendLog("1) open 실패: Camera.open(" + camId + ") 반환값 null");
+                postHintAndButtons("Camera.open(" + camId + ") 반환값 null", true);
+                return;
+            }
+            if (isSessionCancelled(gen)) {
+                appendLog("[취소됨] 뒤늦게 열린 Camera(" + camId + ") 즉시 release()");
+                safeReleaseObj(cam);
+                return;
+            }
+
+            camera = cam;
+            cam.setErrorCallback(new Camera.ErrorCallback() {
+                @Override
+                public void onError(int error, Camera c) {
+                    appendLog("[HAL 에러] Camera error=" + error + " -> 자동 해제");
+                    releaseCameraSafely("Camera HAL 오류(" + error + ")");
+                }
+            });
+
+            // Stage 2: open completed
+            appendLog("2) open 완료 (" + (SystemClock.elapsedRealtime() - t0) + "ms)");
+            if (isSessionCancelled(gen)) {
+                releaseCameraDirectly("시작 취소");
+                return;
+            }
+
+            // Stage 3: getParameters / supported sizes / setParameters
+            armStageTimeout(gen, "3) params 설정");
+            appendLog("3) params 설정");
+            camHalInFlight = true;
+            Camera.Parameters params = cam.getParameters();
+            Camera.Size defSize = params.getPreviewSize();
+            int defFmt = params.getPreviewFormat();
+            if (defSize != null) {
+                appendLog("   기본 프리뷰: " + defSize.width + "x" + defSize.height + " fmt=" + defFmt);
+            }
+            List<Camera.Size> sizes = params.getSupportedPreviewSizes();
+            if (sizes != null && !sizes.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < sizes.size(); i++) {
+                    if (i > 0) sb.append(", ");
+                    Camera.Size s = sizes.get(i);
+                    sb.append(s.width).append('x').append(s.height);
+                }
+                appendLog("   지원 해상도(" + sizes.size() + "개): " + sb.toString());
+            } else {
+                appendLog("   지원 해상도 목록 비어 있음");
+            }
+
+            Camera.Size chosen = pickSafeStandardPreviewSize(sizes);
+            if (chosen != null) {
+                previewW = chosen.width;
+                previewH = chosen.height;
+                params.setPreviewSize(previewW, previewH);
+                appendLog("   선택 해상도: " + previewW + "x" + previewH);
+            } else if (defSize != null) {
+                previewW = defSize.width;
+                previewH = defSize.height;
+                appendLog("   기본 해상도 유지: " + previewW + "x" + previewH);
+            }
+            try {
+                params.setPreviewFormat(ImageFormat.NV21);
+            } catch (Throwable t) {
+                appendLog("   경고: NV21 포맷 설정 미지원 (" + t.getClass().getSimpleName() + ")");
+            }
+            try {
+                cam.setParameters(params);
+            } catch (Throwable t) {
+                appendLog("   경고: setParameters 예외 (" + t.getClass().getSimpleName() + ": " + t.getMessage() + ")");
+            }
+            camHalInFlight = false;
+
+            if (isSessionCancelled(gen)) {
+                appendLog("[취소됨] params 설정 후 즉시 release()");
+                releaseCameraDirectly("시작 취소");
+                return;
+            }
+
+            // Stage 4: setPreviewTexture + callback buffers
+            armStageTimeout(gen, "4) texture 바인딩");
+            appendLog("4) texture 바인딩 (" + previewW + "x" + previewH + ")");
+            camHalInFlight = true;
+            cam.setPreviewTexture(st);
+            int bufBytes = (previewW * previewH * ImageFormat.getBitsPerPixel(ImageFormat.NV21)) / 8;
+            if (bufBytes > 0) {
+                cam.addCallbackBuffer(new byte[bufBytes]);
+                cam.addCallbackBuffer(new byte[bufBytes]);
+                cam.setPreviewCallbackWithBuffer(previewCallback);
+            }
+            camHalInFlight = false;
+
+            if (isSessionCancelled(gen)) {
+                appendLog("[취소됨] texture 바인딩 후 즉시 release()");
+                releaseCameraDirectly("시작 취소");
+                return;
+            }
+
+            // Stage 5: startPreview
+            armStageTimeout(gen, "5) startPreview 호출");
+            appendLog("5) startPreview 호출");
+            camHalInFlight = true;
+            cam.startPreview();
+            camHalInFlight = false;
+            clearStageTimeout();
+
+            if (isSessionCancelled(gen)) {
+                appendLog("[취소됨] startPreview 완료 후 즉시 release()");
+                releaseCameraDirectly("시작 취소");
+                return;
+            }
+
+            previewRunning = true;
+            cameraBusy = false;
+            appendLog("5) startPreview 완료 — 프리뷰 대기 중 (" + previewW + "x" + previewH + ", 총 " + (SystemClock.elapsedRealtime() - t0) + "ms)");
+            postHintAndButtons(null, false);
+        } catch (Throwable t) {
+            camHalInFlight = false;
+            clearStageTimeout();
+            cameraBusy = false;
+            previewRunning = false;
+            releaseCameraDirectly("오류 정리");
+            Log.w(TAG, "Camera open/start failed", t);
+            appendLog("[실패] 단계=" + currentCamStage + " / " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            postHintAndButtons("Camera(" + camId + ") 열기 실패\n" + t.getClass().getSimpleName(), true);
+        }
+    }
+
+    private void releaseCameraSafely(final String reason) {
+        camSessionGen.incrementAndGet();
+        clearStageTimeout();
         if (streamingToS9) {
             streamingToS9 = false;
             appendBenchSummaryToFile();
         }
-        boolean wasRunning;
-        synchronized (camLock) {
-            wasRunning = previewRunning || camera != null;
-            releaseCameraLocked();
+        boolean hadWork = previewRunning || cameraBusy || camera != null;
+        previewRunning = false;
+        cameraBusy = false;
+        firstFrameLogged = false;
+
+        if (!hadWork) {
+            postHintAndButtons(reason != null ? "Camera 해제됨 (" + reason + ")" : null, true);
+            return;
         }
-        if (wasRunning && reason != null) {
-            Log.i(TAG, "Camera released: " + reason);
-            if (previewHintTv != null) {
-                previewHintTv.setText("Camera 해제됨 (" + reason + ")");
-                previewHintTv.setVisibility(View.VISIBLE);
+
+        appendLog("[해제 요청] " + reason);
+        postHintAndButtons("Camera 해제 중... (" + reason + ")", true);
+
+        if (camHalInFlight) {
+            final Camera stuckCam = camera;
+            camera = null;
+            if (stuckCam != null) {
+                Thread forceRel = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final boolean[] done = new boolean[1];
+                        uiHandler.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!done[0]) {
+                                    appendLog("[타임아웃 경고] release() 3초 이상 응답 없음 (" + reason + ")");
+                                }
+                            }
+                        }, STAGE_TIMEOUT_MS);
+                        safeReleaseObj(stuckCam);
+                        done[0] = true;
+                        appendLog("[강제 해제 완료] " + reason);
+                        postHintAndButtons("Camera 해제됨 (" + reason + ")", true);
+                    }
+                }, "casper-cam-force-release");
+                forceRel.setDaemon(true);
+                forceRel.start();
+            } else {
+                appendLog("[해제 예약] Camera.open() 응답 대기 중 — 반환 즉시 자동 release()");
             }
         }
-        updateButtons();
+
+        Handler h = camHandler;
+        if (h != null && !camHalInFlight) {
+            h.post(new Runnable() {
+                @Override
+                public void run() {
+                    releaseCameraDirectly(reason);
+                    appendLog("[해제 완료] " + reason);
+                    postHintAndButtons("Camera 해제됨 (" + reason + ")", true);
+                }
+            });
+        } else if (h != null) {
+            h.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (camera != null) {
+                        releaseCameraDirectly(reason);
+                        appendLog("[해제 완료] " + reason);
+                        postHintAndButtons("Camera 해제됨 (" + reason + ")", true);
+                    }
+                }
+            });
+        }
     }
 
-    private void releaseCameraLocked() {
+    private void releaseCameraDirectly(String reason) {
         previewRunning = false;
         Camera cam = camera;
         camera = null;
         if (cam != null) {
-            try {
-                cam.setPreviewCallbackWithBuffer(null);
-            } catch (Throwable ignored) {
-            }
-            try {
-                cam.stopPreview();
-            } catch (Throwable ignored) {
-            }
-            try {
-                cam.release();
-            } catch (Throwable ignored) {
-            }
+            Log.i(TAG, "Camera releasing: " + reason);
+            safeReleaseObj(cam);
+        }
+    }
+
+    private static void safeReleaseObj(Camera cam) {
+        if (cam == null) {
+            return;
+        }
+        try {
+            cam.setErrorCallback(null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            cam.setPreviewCallbackWithBuffer(null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            cam.stopPreview();
+        } catch (Throwable ignored) {
+        }
+        try {
+            cam.release();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -577,6 +884,10 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
         public void onPreviewFrame(byte[] data, Camera cam) {
             if (data == null) {
                 return;
+            }
+            if (!firstFrameLogged && previewRunning) {
+                firstFrameLogged = true;
+                appendLog("[프레임 수신] 첫 영상 프레임 도착 (" + previewW + "x" + previewH + ")");
             }
             try {
                 if (streamingToS9 && !useGpuBitmapCapture && previewRunning) {
@@ -930,6 +1241,41 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
         fpsWinBytes = 0L;
     }
 
+    private String saveCanProbeLog(String text) {
+        if (text == null) {
+            return null;
+        }
+        String saved = null;
+        File[] targets = {
+            new File(getFilesDir(), "can-probe.log"),
+            new File("/sdcard/casper-can-probe.log")
+        };
+        byte[] data = text.getBytes(UTF8);
+        for (int i = 0; i < targets.length; i++) {
+            File f = targets[i];
+            FileOutputStream fos = null;
+            try {
+                fos = new FileOutputStream(f, false);
+                fos.write(data);
+                fos.flush();
+                if (saved == null) {
+                    saved = f.getAbsolutePath();
+                } else {
+                    saved = saved + ", " + f.getAbsolutePath();
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (fos != null) {
+                    try {
+                        fos.close();
+                    } catch (Throwable ignored2) {
+                    }
+                }
+            }
+        }
+        return saved;
+    }
+
     private void appendBenchSummaryToFile() {
         if (txSuccessFrames <= 0) {
             return;
@@ -1005,21 +1351,27 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
         return sb.toString();
     }
 
-    private static Camera.Size pickBestPreviewSize(List<Camera.Size> sizes, int wantW, int wantH) {
+    private static Camera.Size pickSafeStandardPreviewSize(List<Camera.Size> sizes) {
         if (sizes == null || sizes.isEmpty()) {
             return null;
         }
-        Camera.Size best = sizes.get(0);
-        int bestDiff = Math.abs(best.width - wantW) + Math.abs(best.height - wantH);
-        for (int i = 1; i < sizes.size(); i++) {
-            Camera.Size s = sizes.get(i);
-            int diff = Math.abs(s.width - wantW) + Math.abs(s.height - wantH);
-            if (diff < bestDiff) {
-                best = s;
-                bestDiff = diff;
+        int[][] preferred = {
+            {640, 480},
+            {720, 480},
+            {800, 480},
+            {1280, 720}
+        };
+        for (int p = 0; p < preferred.length; p++) {
+            int pw = preferred[p][0];
+            int ph = preferred[p][1];
+            for (int i = 0; i < sizes.size(); i++) {
+                Camera.Size s = sizes.get(i);
+                if (s.width == pw && s.height == ph) {
+                    return s;
+                }
             }
         }
-        return best;
+        return sizes.get(0);
     }
 
     private static String formatName(int fmt) {
@@ -1030,8 +1382,16 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
 
     private void updateButtons() {
         if (camStartBtn != null) {
-            camStartBtn.setText(previewRunning ? "Camera 중지" : "1단계: Camera 시작");
-            camStartBtn.setBackgroundDrawable(boxBg(previewRunning ? 0xFFB45309 : 0xFF065F46, 0x33FFFFFF, 8));
+            if (previewRunning) {
+                camStartBtn.setText("Camera 중지");
+                camStartBtn.setBackgroundDrawable(boxBg(0xFFB45309, 0x33FFFFFF, 8));
+            } else if (cameraBusy) {
+                camStartBtn.setText("시작 중단 / 해제");
+                camStartBtn.setBackgroundDrawable(boxBg(0xFFD97706, 0x33FFFFFF, 8));
+            } else {
+                camStartBtn.setText("1단계: Camera 시작");
+                camStartBtn.setBackgroundDrawable(boxBg(0xFF065F46, 0x33FFFFFF, 8));
+            }
         }
         if (camIdBtn != null) {
             camIdBtn.setText("Cam ID: " + selectedCamId + "/" + Math.max(1, cameraCount));
@@ -1072,10 +1432,58 @@ public class CameraLabActivity extends Activity implements TextureView.SurfaceTe
                 avgEncodeMs, avgUsbTxMs, currentCpuPct, ackStr));
     }
 
-    private void setLogText(String text) {
-        if (logTv != null) {
-            logTv.setText(text);
+    private void setLogText(final String text) {
+        Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                logLines.clear();
+                if (text != null && text.length() > 0) {
+                    String[] parts = text.split("\n");
+                    for (int i = 0; i < parts.length; i++) {
+                        logLines.add(parts[i]);
+                    }
+                }
+                if (logTv != null) {
+                    logTv.setText(text != null ? text : "");
+                }
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            uiHandler.post(task);
         }
+    }
+
+    private void appendLog(final String msg) {
+        Log.i(TAG, msg);
+        final String ts = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date());
+        final String line = "[" + ts + "] " + msg;
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                logLines.add(line);
+                while (logLines.size() > 45) {
+                    logLines.remove(0);
+                }
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < logLines.size(); i++) {
+                    if (i > 0) sb.append('\n');
+                    sb.append(logLines.get(i));
+                }
+                if (logTv != null) {
+                    logTv.setText(sb.toString());
+                }
+                if (logScroll != null) {
+                    logScroll.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            logScroll.fullScroll(View.FOCUS_DOWN);
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private static String readSmallLine(File f) {

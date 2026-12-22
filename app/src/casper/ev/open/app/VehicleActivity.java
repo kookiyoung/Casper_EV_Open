@@ -518,8 +518,18 @@ public class VehicleActivity extends Activity {
     final Runnable V6 = new RunnableC0011c2(this);
     static volatile VehicleActivity activeInstance = null;
     static android.os.Handler sFastWorker = null;
+    static android.os.Handler sSpeedWorker = null;
     static android.os.Handler sBgWorker = null;
     static android.os.Handler sSnapWorker = null;
+
+    static synchronized android.os.Handler speedWorker() {
+        if (sSpeedWorker == null) {
+            android.os.HandlerThread ht = new android.os.HandlerThread("evl-speed-20hz", android.os.Process.THREAD_PRIORITY_DISPLAY);
+            ht.start();
+            sSpeedWorker = new android.os.Handler(ht.getLooper());
+        }
+        return sSpeedWorker;
+    }
 
     static synchronized android.os.Handler fastWorker() {
         if (sFastWorker == null) {
@@ -618,6 +628,57 @@ public class VehicleActivity extends Activity {
     int lastFastSpd = -999;
     String lastFastData = null;
     volatile boolean fastBusy = false;
+    volatile boolean speedBusy = false;
+    // Dedicated 20Hz (50ms) calibrated speedometer loop (decoupled from slow CAN dumps)
+    final Runnable speedTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!VehicleActivity.this.b || !VehicleActivity.this.S6) {
+                return;
+            }
+            final int page = VehicleActivity.this.k;
+            if (page != 0 && page != 1) {
+                return;
+            }
+            if (!VehicleActivity.this.speedBusy) {
+                VehicleActivity.this.speedBusy = true;
+                speedWorker().post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            final int spd;
+                            if (A7) {
+                                int raw = j0() ? (int) x1(k0("drive-speed.txt"), 0.0d) : 0;
+                                spd = SpeedCalibrator.get(VehicleActivity.this).applyCalibration(raw);
+                            } else {
+                                SpeedCalibrator cal = SpeedCalibrator.get(VehicleActivity.this);
+                                int cached = cal.getLatestCalibratedKmh();
+                                if (cached >= 0 && cal.getLatestSpeedAgeMs() <= 40L) {
+                                    spd = cached;
+                                } else {
+                                    spd = cal.sampleAndGetCalibratedSpeed();
+                                }
+                            }
+                            VehicleActivity.this.f84a.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!VehicleActivity.this.b || !VehicleActivity.this.S6) {
+                                        return;
+                                    }
+                                    VehicleActivity.this.applySpeedOnlyUpdate(spd);
+                                }
+                            });
+                        } catch (Throwable ignored) {
+                        } finally {
+                            VehicleActivity.this.speedBusy = false;
+                        }
+                    }
+                });
+            }
+            VehicleActivity.this.f84a.removeCallbacks(this);
+            VehicleActivity.this.f84a.postDelayed(this, 50L); // 20Hz
+        }
+    };
     final Runnable fastTick = new Runnable() {
         @Override
         public void run() {
@@ -631,7 +692,7 @@ public class VehicleActivity extends Activity {
                 VehicleActivity.this.f84a.postDelayed(this, 150L);
                 return;
             }
-            if (page != 0 && page != 1 && page != 2) {
+            if (page != 1 && page != 2) {
                 return;
             }
             if (!VehicleActivity.this.fastBusy) {
@@ -640,17 +701,14 @@ public class VehicleActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            final int spd = A7
-                                ? (j0() ? (int) x1(k0("drive-speed.txt"), 0.0d) : 0)
-                                : AbstractC0024g.c("com.hkmc.micom.system", "com.hkmc.micom.ISystemService", 33, null, true, -1);
-                            final String fastData = ((page == 1 || page == 2) && !A7) ? v2(9) : null;
+                            final String fastData = !A7 ? v2(9) : null;
                             VehicleActivity.this.f84a.post(new Runnable() {
                                 @Override
                                 public void run() {
                                     if (!VehicleActivity.this.b || !VehicleActivity.this.S6) {
                                         return;
                                     }
-                                    VehicleActivity.this.applyFastUpdate(spd, fastData);
+                                    VehicleActivity.this.applyFastUpdate(-1, fastData);
                                 }
                             });
                         } catch (Throwable unused) {
@@ -661,7 +719,7 @@ public class VehicleActivity extends Activity {
                 });
             }
             VehicleActivity.this.f84a.removeCallbacks(this);
-            VehicleActivity.this.f84a.postDelayed(this, page == 1 ? 65L : 150L);
+            VehicleActivity.this.f84a.postDelayed(this, page == 1 ? 100L : 150L);
         }
     };
 
@@ -834,6 +892,29 @@ public class VehicleActivity extends Activity {
         }
     }
 
+    void applySpeedOnlyUpdate(int spd) {
+        if (spd < 0) {
+            return;
+        }
+        if (this.k == 0) {
+            if (spd != this.lastFastSpd) {
+                this.lastFastSpd = spd;
+                String spdStr = String.valueOf(spd);
+                this.W.setText(spdStr);
+                this.I.setText(spdStr + " km/h");
+            }
+            return;
+        }
+        if (this.k == 1) {
+            if (spd != this.lastFastSpd) {
+                this.lastFastSpd = spd;
+                this.W.setText(String.valueOf(spd));
+                this.v2.a(spd);
+            }
+            recordSpeedSample(spd);
+        }
+    }
+
     void applyFastUpdate(int spd, String fastData) {
         if (this.k == 0) {
             if (spd >= 0 && spd != this.lastFastSpd) {
@@ -867,12 +948,14 @@ public class VehicleActivity extends Activity {
         if (this.k != 1) {
             return;
         }
-        if (spd != this.lastFastSpd) {
+        if (spd >= 0 && spd != this.lastFastSpd) {
             this.lastFastSpd = spd;
-            this.W.setText(spd >= 0 ? String.valueOf(spd) : "—");
+            this.W.setText(String.valueOf(spd));
             this.v2.a(spd);
         }
-        recordSpeedSample(spd);
+        if (spd >= 0) {
+            recordSpeedSample(spd);
+        }
         if (fastData == null || fastData.length() == 0 || fastData.equals(this.lastFastData)) {
             return;
         }
@@ -6187,9 +6270,14 @@ public class VehicleActivity extends Activity {
             if (i == 1 || i == 7) {
                 syncSpeedGraphs();
             }
-            // 보이는 페이지가 홈(0)/주행(1)/차량(2)/무드(4)일 때만 고속 채널(150ms) 가동, 그 외 즉시 중단
+            // 보이는 페이지가 홈(0)/주행(1)일 때 20Hz(50ms) 독립 속도계 루프 가동
+            this.f84a.removeCallbacks(this.speedTick);
+            if (this.b && (i == 0 || i == 1)) {
+                this.f84a.post(this.speedTick);
+            }
+            // 보이는 페이지가 주행(1)/차량(2)/무드(4)일 때 고속 채널(100~150ms) 가동, 그 외 즉시 중단
             this.f84a.removeCallbacks(this.fastTick);
-            if (this.b && (i == 0 || i == 1 || i == 2 || i == 4)) {
+            if (this.b && (i == 1 || i == 2 || i == 4)) {
                 this.f84a.post(this.fastTick);
             }
             if (this.b) {
@@ -6397,9 +6485,9 @@ public class VehicleActivity extends Activity {
         int i = 0;
         int c = A7 ? j0() ? 0 : 1 : AbstractC0024g.c("com.hkmc.micom.system", "com.hkmc.micom.ISystemService", 36, null, true, -1);
         if (!A7) {
-            i = AbstractC0024g.c("com.hkmc.micom.system", "com.hkmc.micom.ISystemService", 33, null, true, -1);
+            i = SpeedCalibrator.get(this).sampleAndGetCalibratedSpeed();
         } else if (j0()) {
-            i = (int) x1(k0("drive-speed.txt"), 0.0d);
+            i = SpeedCalibrator.get(this).applyCalibration((int) x1(k0("drive-speed.txt"), 0.0d));
         }
         String v2 = v2(1);
         long currentTimeMillis = System.currentTimeMillis();
@@ -8484,6 +8572,7 @@ public class VehicleActivity extends Activity {
         this.b = false;
         activeInstance = null;
         this.f84a.removeCallbacks(this.V6);
+        this.f84a.removeCallbacks(this.speedTick);
         this.f84a.removeCallbacks(this.fastTick);
         super.onPause();
     }
@@ -8517,8 +8606,12 @@ public class VehicleActivity extends Activity {
             U1();
             this.f84a.removeCallbacks(this.V6);
             this.f84a.post(this.V6);
+            this.f84a.removeCallbacks(this.speedTick);
+            if (this.k == 0 || this.k == 1) {
+                this.f84a.post(this.speedTick);
+            }
             this.f84a.removeCallbacks(this.fastTick);
-            if (this.k == 0 || this.k == 1 || this.k == 2 || this.k == 4) {
+            if (this.k == 1 || this.k == 2 || this.k == 4) {
                 this.f84a.post(this.fastTick);
             }
         }

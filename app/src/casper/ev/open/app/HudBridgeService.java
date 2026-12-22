@@ -68,6 +68,17 @@ public class HudBridgeService extends Service {
         String turnSignal = "NONE";
         String mediaStatus = "대기 중";
         int lruCount;
+        int rawSpeedKmh;
+        float gpsSpeedKmh = -1f;
+        boolean gpsFresh;
+        String speedSource = "MICOM_TX33";
+        boolean calEnabled;
+        float calScale = 1.0f;
+        float calOffset = 0.0f;
+        int calSampleCount;
+        float calRecScale = 1.0f;
+        float calRecOffset = 0.0f;
+        String calBandSummary = "";
     }
 
     private static volatile HudBridgeService sInstance = null;
@@ -196,6 +207,7 @@ public class HudBridgeService extends Service {
             snap.turnSignal = inst.vehTurnSignal;
             snap.mediaStatus = inst.sender.getLastMediaStatus();
             snap.lruCount = inst.sender.getLruCount();
+            fillCalSnapshot(ctx, snap);
         } else if (ctx != null) {
             try {
                 HudSender probe = new HudSender(ctx);
@@ -212,8 +224,30 @@ public class HudBridgeService extends Service {
                 probe.close();
             } catch (Throwable ignored) {
             }
+            fillCalSnapshot(ctx, snap);
         }
         return snap;
+    }
+
+    private static void fillCalSnapshot(Context ctx, LiveSnapshot snap) {
+        if (ctx == null) {
+            return;
+        }
+        try {
+            SpeedCalibrator.Snapshot cs = SpeedCalibrator.get(ctx).getSnapshot();
+            snap.rawSpeedKmh = cs.rawKmh >= 0 ? cs.rawKmh : 0;
+            snap.gpsSpeedKmh = cs.gpsKmh;
+            snap.gpsFresh = cs.gpsFresh;
+            snap.speedSource = cs.source;
+            snap.calEnabled = cs.calEnabled;
+            snap.calScale = cs.calScale;
+            snap.calOffset = cs.calOffset;
+            snap.calSampleCount = cs.sampleCount;
+            snap.calRecScale = cs.recScale;
+            snap.calRecOffset = cs.recOffset;
+            snap.calBandSummary = cs.bandSummary;
+        } catch (Throwable ignored) {
+        }
     }
 
     static String inspectUsbDevices(Context ctx) {
@@ -445,6 +479,10 @@ public class HudBridgeService extends Service {
         sInstance = this;
         sender = new HudSender(this);
         try {
+            SpeedCalibrator.get(this).startGps(this);
+        } catch (Throwable ignored) {
+        }
+        try {
             IntentFilter filter = new IntentFilter();
             filter.addAction(ACTION_AA_TBT);
             filter.addAction(ACTION_AA_LANES);
@@ -500,6 +538,10 @@ public class HudBridgeService extends Service {
             sender.close();
             sender = null;
         }
+        try {
+            SpeedCalibrator.get(this).stopGps();
+        } catch (Throwable ignored) {
+        }
         super.onDestroy();
     }
 
@@ -535,11 +577,13 @@ public class HudBridgeService extends Service {
     private long runCycle(HudSender.Config cfg) {
         long now = SystemClock.elapsedRealtime();
 
-        // 1) Read current speed via lightweight direct ISystemService tx=33
+        // 1) Read unified cluster speed (op=13 -> tx=33 fallback) + steady-speed GPS calibration
         int speedKmh = 0;
         try {
-            int raw = AbstractC0024g.c("com.hkmc.micom.system", "com.hkmc.micom.ISystemService", 33, null, true, 0);
-            speedKmh = Math.max(0, Math.min(399, raw));
+            int cal = SpeedCalibrator.get(this).sampleAndGetCalibratedSpeed();
+            if (cal >= 0) {
+                speedKmh = Math.max(0, Math.min(399, cal));
+            }
         } catch (Throwable ignored) {
         }
 
