@@ -11,19 +11,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.HttpURLConnection;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.NetworkInterface;
-import java.net.Socket;
-import java.net.URL;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
-import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -35,15 +24,14 @@ import java.util.concurrent.atomic.AtomicReference;
  * - Pure non-AOA USB CDC-ACM / Bulk L2 framing (0xAA 0x55, uint16 LE, CRC16-CCITT-FALSE).
  * - Zero network sockets (no UDP/TCP/HTTP/RNDIS).
  * - Fire-and-forget 20Hz telemetry & coalesced media JSON with 64-track LRU artwork cache.
- * - hud.conf 5-second hot reload.
+ * - hud.conf 5-second hot reload with v1->v2 migration (hz=15 -> 20).
  *
  * Strictly compatible with Android 4.4.2 (API 19) / Java 7-8.
  */
 final class HudSender {
 
     static final String CONF_NAME = "hud.conf";
-    static final int DEFAULT_UDP_PORT = 50500;
-    static final int DEFAULT_TCP_PORT = 50501;
+    static final int CURRENT_CONF_VER = 2;
     static final int DEFAULT_HZ = 20;
     static final int MIN_HZ = 10;
     static final int MAX_HZ = 20;
@@ -52,29 +40,19 @@ final class HudSender {
     static final int LRU_MAX_TRACKS = 64;
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    private static final String[] USB_IFACES = {"rndis0", "usb0", "ncm0"};
     private static final long CONF_RELOAD_MS = 5000L;
-    private static final long RESOLVE_CACHE_MS = 8000L;
     private static final char[] HEX_LOWER = "0123456789abcdef".toCharArray();
 
     static final class Config {
         volatile boolean enabled = true;
-        volatile String host = "usb";
-        volatile int udpPort = DEFAULT_UDP_PORT;
-        volatile int tcpPort = DEFAULT_TCP_PORT;
         volatile int hz = DEFAULT_HZ;
-        volatile String transport = "usb"; // Pure unidirectional USB L2 only
-        volatile String chudTcp = "";
+        volatile int confVer = CURRENT_CONF_VER;
 
         Config copy() {
             Config c = new Config();
             c.enabled = this.enabled;
-            c.host = this.host;
-            c.udpPort = this.udpPort;
-            c.tcpPort = this.tcpPort;
             c.hz = this.hz;
-            c.transport = this.transport;
-            c.chudTcp = this.chudTcp;
+            c.confVer = this.confVer;
             return c;
         }
     }
@@ -102,12 +80,6 @@ final class HudSender {
     private final AtomicLong seq = new AtomicLong(0L);
     private final AtomicLong txCount = new AtomicLong(0L);
     private final AtomicLong txErrors = new AtomicLong(0L);
-
-    private volatile String resolvedHost = "";
-    private volatile InetAddress cachedAddr = null;
-    private volatile String cachedAddrHost = "";
-    private volatile long lastResolveMs = 0L;
-    private DatagramSocket udpSocket = null;
 
     private final Object lruLock = new Object();
     private final LinkedHashMap<String, Boolean> cachedTrackIds = new LinkedHashMap<String, Boolean>(LRU_MAX_TRACKS, 0.75f, true) {
@@ -173,10 +145,6 @@ final class HudSender {
         return txErrors.get();
     }
 
-    String getResolvedHost() {
-        return resolvedHost;
-    }
-
     String getLastMediaStatus() {
         return lastMediaStatus;
     }
@@ -210,15 +178,11 @@ final class HudSender {
                 return;
             }
             lastConfModified = mod;
+            boolean enabled = true;
+            int hz = DEFAULT_HZ;
+            int confVer = 0;
             BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), UTF8));
             try {
-                boolean enabled = true;
-                String host = "auto";
-                int udpPort = DEFAULT_UDP_PORT;
-                int tcpPort = DEFAULT_TCP_PORT;
-                int hz = DEFAULT_HZ;
-                String transport = "usb";
-                String chudTcp = "";
                 String line;
                 while ((line = br.readLine()) != null) {
                     int hash = line.indexOf('#');
@@ -233,34 +197,12 @@ final class HudSender {
                     String v = line.substring(eq + 1).trim();
                     if ("enabled".equals(k)) {
                         enabled = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
-                    } else if ("host".equals(k)) {
-                        if (v.length() > 0) {
-                            host = v;
-                        }
-                    } else if ("udp_port".equals(k)) {
-                        udpPort = parseIntRange(v, DEFAULT_UDP_PORT, 1, 65535);
-                    } else if ("tcp_port".equals(k)) {
-                        tcpPort = parseIntRange(v, DEFAULT_TCP_PORT, 1, 65535);
                     } else if ("hz".equals(k)) {
                         hz = parseIntRange(v, DEFAULT_HZ, MIN_HZ, MAX_HZ);
-                    } else if ("transport".equals(k)) {
-                        transport = normalizeTransport(v);
-                    } else if ("chud_tcp".equals(k)) {
-                        chudTcp = v;
+                    } else if ("conf_ver".equals(k)) {
+                        confVer = parseIntRange(v, 0, 0, 999);
                     }
-                }
-                String prevHost = config.host;
-                config.enabled = enabled;
-                config.host = host;
-                config.udpPort = udpPort;
-                config.tcpPort = tcpPort;
-                config.hz = hz;
-                config.transport = "usb";
-                config.chudTcp = "";
-                if (!host.equals(prevHost)) {
-                    lastResolveMs = 0L;
-                    cachedAddr = null;
-                    cachedAddrHost = "";
+                    // Legacy network keys (host, udp_port, tcp_port, transport, chud_tcp) are ignored.
                 }
             } finally {
                 try {
@@ -268,24 +210,28 @@ final class HudSender {
                 } catch (Throwable ignored) {
                 }
             }
+            if (confVer < CURRENT_CONF_VER) {
+                if (hz == 15) {
+                    hz = DEFAULT_HZ;
+                }
+                config.enabled = enabled;
+                config.hz = hz;
+                config.confVer = CURRENT_CONF_VER;
+                saveConfig(enabled, hz);
+                return;
+            }
+            config.enabled = enabled;
+            config.hz = hz;
+            config.confVer = confVer;
         } catch (Throwable ignored) {
         }
     }
 
-    boolean saveConfig(boolean enabled, String host, int udpPort, int tcpPort, int hz, String transport) {
-        String safeHost = (host != null && host.trim().length() > 0) ? host.trim() : "auto";
-        int safeUdp = Math.max(1, Math.min(65535, udpPort));
-        int safeTcp = Math.max(1, Math.min(65535, tcpPort));
+    boolean saveConfig(boolean enabled, int hz) {
         int safeHz = Math.max(MIN_HZ, Math.min(MAX_HZ, hz));
-        String safeTrans = normalizeTransport(transport);
-
         String content = "enabled=" + (enabled ? "1" : "0") + "\n"
-                + "host=" + safeHost + "\n"
-                + "udp_port=" + safeUdp + "\n"
-                + "tcp_port=" + safeTcp + "\n"
                 + "hz=" + safeHz + "\n"
-                + "transport=" + safeTrans + "\n"
-                + (config.chudTcp != null && config.chudTcp.length() > 0 ? ("chud_tcp=" + config.chudTcp + "\n") : "");
+                + "conf_ver=" + CURRENT_CONF_VER + "\n";
 
         try {
             File dir = appCtx.getFilesDir();
@@ -317,36 +263,15 @@ final class HudSender {
                 }
                 tmp.delete();
             }
-            lastConfModified = -1L;
-            lastResolveMs = 0L;
-            cachedAddr = null;
-            cachedAddrHost = "";
-            closeUdpSocket();
-            loadConfig(true);
+            lastConfModified = dst.lastModified();
+            lastConfCheckMs = SystemClock.elapsedRealtime();
+            config.enabled = enabled;
+            config.hz = safeHz;
+            config.confVer = CURRENT_CONF_VER;
             return true;
         } catch (Throwable ignored) {
             return false;
         }
-    }
-
-    static String normalizeTransport(String raw) {
-        if (raw == null) {
-            return "usb";
-        }
-        String t = raw.trim().toLowerCase(Locale.US);
-        if ("usb".equals(t) || "usb_aoa".equals(t) || "aoa".equals(t)) {
-            return "usb";
-        }
-        if ("auto".equals(t)) {
-            return "auto";
-        }
-        if ("tcp".equals(t)) {
-            return "tcp";
-        }
-        if ("http".equals(t)) {
-            return "http";
-        }
-        return "usb";
     }
 
     private static int parseIntRange(String s, int def, int min, int max) {
@@ -444,204 +369,6 @@ final class HudSender {
         return sb.toString();
     }
 
-    static String parseLittleEndianIpv4Hex(String hex) {
-        if (hex == null || hex.length() != 8) {
-            return null;
-        }
-        try {
-            long val = Long.parseLong(hex, 16);
-            if (val == 0L) {
-                return null;
-            }
-            int b0 = (int) (val & 0xFFL);
-            int b1 = (int) ((val >>> 8) & 0xFFL);
-            int b2 = (int) ((val >>> 16) & 0xFFL);
-            int b3 = (int) ((val >>> 24) & 0xFFL);
-            return b0 + "." + b1 + "." + b2 + "." + b3;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    String resolveTargetHost(boolean forceRefresh) {
-        String cfgHost = config.host;
-        if (cfgHost != null && cfgHost.length() > 0 && !"auto".equalsIgnoreCase(cfgHost)) {
-            resolvedHost = cfgHost;
-            return cfgHost;
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (!forceRefresh && resolvedHost.length() > 0 && (now - lastResolveMs) < RESOLVE_CACHE_MS) {
-            return resolvedHost;
-        }
-        lastResolveMs = now;
-        String found = findFromProcRoute();
-        if (found == null) {
-            found = findFromProcArp();
-        }
-        if (found == null) {
-            found = findFromNetworkInterfaces();
-        }
-        resolvedHost = (found != null) ? found : "";
-        return resolvedHost;
-    }
-
-    private static String findFromProcRoute() {
-        File routeFile = new File("/proc/net/route");
-        if (!routeFile.canRead()) {
-            return null;
-        }
-        try {
-            String[] best = new String[USB_IFACES.length];
-            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(routeFile), UTF8));
-            try {
-                String line = br.readLine(); // header
-                while ((line = br.readLine()) != null) {
-                    String[] cols = line.trim().split("\\s+");
-                    if (cols.length < 3) {
-                        continue;
-                    }
-                    String iface = cols[0];
-                    int prio = ifacePriority(iface);
-                    if (prio < 0) {
-                        continue;
-                    }
-                    String gw = parseLittleEndianIpv4Hex(cols[2]);
-                    if (gw != null && best[prio] == null) {
-                        best[prio] = gw;
-                    }
-                }
-            } finally {
-                try {
-                    br.close();
-                } catch (Throwable ignored) {
-                }
-            }
-            for (int i = 0; i < best.length; i++) {
-                if (best[i] != null) {
-                    return best[i];
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    private static String findFromProcArp() {
-        File arpFile = new File("/proc/net/arp");
-        if (!arpFile.canRead()) {
-            return null;
-        }
-        try {
-            String[] best = new String[USB_IFACES.length];
-            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(arpFile), UTF8));
-            try {
-                String line = br.readLine(); // header
-                while ((line = br.readLine()) != null) {
-                    String[] cols = line.trim().split("\\s+");
-                    if (cols.length < 6) {
-                        continue;
-                    }
-                    String ip = cols[0];
-                    String flags = cols[2];
-                    String mac = cols[3];
-                    String iface = cols[5];
-                    int prio = ifacePriority(iface);
-                    if (prio < 0) {
-                        continue;
-                    }
-                    if ("0x0".equals(flags) || "00:00:00:00:00:00".equals(mac)) {
-                        continue;
-                    }
-                    if (ip.indexOf('.') > 0 && best[prio] == null) {
-                        best[prio] = ip;
-                    }
-                }
-            } finally {
-                try {
-                    br.close();
-                } catch (Throwable ignored) {
-                }
-            }
-            for (int i = 0; i < best.length; i++) {
-                if (best[i] != null) {
-                    return best[i];
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    private static String findFromNetworkInterfaces() {
-        try {
-            String[] best = new String[USB_IFACES.length];
-            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
-            while (ifaces != null && ifaces.hasMoreElements()) {
-                NetworkInterface ni = ifaces.nextElement();
-                if (ni == null || !ni.isUp()) {
-                    continue;
-                }
-                int prio = ifacePriority(ni.getName());
-                if (prio < 0) {
-                    continue;
-                }
-                Enumeration<InetAddress> addrs = ni.getInetAddresses();
-                while (addrs != null && addrs.hasMoreElements()) {
-                    InetAddress a = addrs.nextElement();
-                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) {
-                        continue;
-                    }
-                    String ip = a.getHostAddress();
-                    if (ip == null) {
-                        continue;
-                    }
-                    if (ip.startsWith("192.168.42.")) {
-                        best[prio] = "192.168.42.129";
-                        break;
-                    }
-                    int lastDot = ip.lastIndexOf('.');
-                    if (lastDot > 0 && isPrivateIpv4(ip) && best[prio] == null) {
-                        best[prio] = ip.substring(0, lastDot + 1) + "1";
-                    }
-                }
-            }
-            for (int i = 0; i < best.length; i++) {
-                if (best[i] != null) {
-                    return best[i];
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    private static int ifacePriority(String name) {
-        if (name == null) {
-            return -1;
-        }
-        for (int i = 0; i < USB_IFACES.length; i++) {
-            if (USB_IFACES[i].equals(name)) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private static boolean isPrivateIpv4(String ip) {
-        return ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("172.");
-    }
-
-    private void closeUdpSocket() {
-        DatagramSocket s = udpSocket;
-        udpSocket = null;
-        if (s != null) {
-            try {
-                s.close();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
     boolean sendTelemetry(int speedKmh, String dir, int distM,
                           int camLimit, int camDistM, boolean camSection, String lanesJson) {
         return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson, "NONE", false, false);
@@ -658,12 +385,10 @@ final class HudSender {
         String json = buildTelemetryJson(s, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
                 turnSignal, bcwLeft, bcwRight);
         if (usbHost.sendL2Json(HudUsbHost.L2_TYPE_HUD_JSON, json)) {
-            resolvedHost = "USB-L2";
             txCount.incrementAndGet();
             return true;
         }
         txErrors.set(usbHost.getTotalTxErrors());
-        resolvedHost = usbHost.getStatusText();
         return false;
     }
 
@@ -775,87 +500,6 @@ final class HudSender {
         return sb.toString();
     }
 
-    private static String sendMediaOnce(String host, int port, String transport,
-                                        String trackId, String title, String artist, String artB64) {
-        String json = buildMediaJson(trackId, title, artist, artB64);
-        if ("tcp".equalsIgnoreCase(transport)) {
-            return sendMediaTcp(host, port, json);
-        }
-        return sendMediaHttp(host, port, json);
-    }
-
-    private static String sendMediaHttp(String host, int port, String json) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL("http://" + host + ":" + port + "/media");
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(3000);
-            conn.setDoOutput(true);
-            byte[] payload = json.getBytes(UTF8);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setFixedLengthStreamingMode(payload.length);
-            OutputStream out = conn.getOutputStream();
-            try {
-                out.write(payload);
-                out.flush();
-            } finally {
-                try {
-                    out.close();
-                } catch (Throwable ignored) {
-                }
-            }
-            int code = conn.getResponseCode();
-            if (code >= 200 && code < 300) {
-                BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), UTF8));
-                try {
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = in.readLine()) != null) {
-                        sb.append(line);
-                    }
-                    return sb.toString();
-                } finally {
-                    try {
-                        in.close();
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-            return null;
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.disconnect();
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-    }
-
-    private static String sendMediaTcp(String host, int port, String json) {
-        Socket socket = new Socket();
-        try {
-            socket.connect(new InetSocketAddress(host, port), 1500);
-            socket.setSoTimeout(3000);
-            OutputStream out = socket.getOutputStream();
-            out.write((json + "\n").getBytes(UTF8));
-            out.flush();
-            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), UTF8));
-            return in.readLine();
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            try {
-                socket.close();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
     static String encodeResizedJpegBase64(byte[] rawBytes) {
         if (rawBytes == null || rawBytes.length == 0) {
             return null;
@@ -912,7 +556,6 @@ final class HudSender {
 
     void close() {
         closed = true;
-        closeUdpSocket();
         usbHost.close();
         synchronized (mediaSignal) {
             mediaSignal.notifyAll();

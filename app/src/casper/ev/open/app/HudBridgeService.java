@@ -27,7 +27,9 @@ import java.util.Locale;
  * - Wireless AA (Primary): HUD_AA_TBT & HUD_AA_LANES broadcasts from AaTurns.java
  * - Stock Navi (Secondary) & Speed Camera: casper.ev.open.vehicle Binder op=11 (200ms poll)
  * - Priority merge: AA (<=15s) > Stock (<=15s) > NONE; stock speed cam merges during AA
- * - Adaptive TX rate: 10-20Hz (default 15Hz) active, 2Hz (500ms) idle heartbeat
+ * - Pure unidirectional non-AOA USB L2 framing at 10-20Hz (default 20Hz)
+ * - Built-in 20Hz continuous simulator (static preset or 30s dynamic driving scenario)
+ *   with automatic safety cutoff when live vehicle speed >= 3 km/h.
  *
  * Strictly isolated on a background HandlerThread and guarded against any runtime failure.
  */
@@ -35,6 +37,19 @@ public class HudBridgeService extends Service {
 
     static final String ACTION_AA_TBT = "casper.ev.open.app.HUD_AA_TBT";
     static final String ACTION_AA_LANES = "casper.ev.open.app.HUD_AA_LANES";
+    static final int SIM_OFF = 0;
+    static final int SIM_STATIC = 1;
+    static final int SIM_SCENARIO = 2;
+    private static final long SCENARIO_PERIOD_MS = 30000L;
+    private static final String SCENARIO_LANES_STRAIGHT =
+            "[{\"dirs\":[\"LEFT\"],\"rec\":false},{\"dirs\":[\"STRAIGHT\"],\"rec\":true},"
+                    + "{\"dirs\":[\"STRAIGHT\"],\"rec\":true},{\"dirs\":[\"RIGHT\"],\"rec\":false}]";
+    private static final String SCENARIO_LANES_RIGHT =
+            "[{\"dirs\":[\"LEFT\"],\"rec\":false},{\"dirs\":[\"LEFT\",\"STRAIGHT\"],\"rec\":false},"
+                    + "{\"dirs\":[\"STRAIGHT\"],\"rec\":false},{\"dirs\":[\"RIGHT\"],\"rec\":true}]";
+    private static final String SCENARIO_LANES_LEFT =
+            "[{\"dirs\":[\"LEFT\"],\"rec\":true},{\"dirs\":[\"LEFT\",\"STRAIGHT\"],\"rec\":true},"
+                    + "{\"dirs\":[\"STRAIGHT\"],\"rec\":false},{\"dirs\":[\"RIGHT\"],\"rec\":false}]";
     private static final String LANE_LOG_NAME = "hud-lanes.log";
     private static final long LANE_LOG_MAX = 524288L;
     private static final long STALE_MS = 15000L;
@@ -44,17 +59,14 @@ public class HudBridgeService extends Service {
     static final class LiveSnapshot {
         boolean running;
         boolean enabled;
-        String configHost = "auto";
-        String resolvedHost = "";
-        int udpPort = HudSender.DEFAULT_UDP_PORT;
-        int tcpPort = HudSender.DEFAULT_TCP_PORT;
         int hz = HudSender.DEFAULT_HZ;
-        String transport = "usb";
         boolean usbConnected;
         String usbStatus = "USB 대기 중";
         String usbVidPid = "";
         String usbEndpointInfo = "";
         int usbConsecutiveErrors;
+        int simMode = SIM_OFF;
+        String simLabel = "";
         long seq;
         long txCount;
         long txErrors;
@@ -117,6 +129,18 @@ public class HudBridgeService extends Service {
     private volatile boolean vehBcwLeft = false;
     private volatile boolean vehBcwRight = false;
     private long lastVehPollMs = 0L;
+
+    // Simulator state (20Hz continuous TX; auto-stops when live vehicle moves >= 3 km/h)
+    private volatile int simMode = SIM_OFF;
+    private volatile String simLabel = "";
+    private volatile long simStartMs = 0L;
+    private volatile int simSpeedKmh = 0;
+    private volatile String simDir = "NONE";
+    private volatile int simDistM = 0;
+    private volatile int simCamLimit = 0;
+    private volatile int simCamDistM = 0;
+    private volatile boolean simCamSection = false;
+    private volatile String simLanesJson = "";
 
     // Merged snapshot for UI & change detection
     private volatile int lastSpeed = 0;
@@ -186,17 +210,14 @@ public class HudBridgeService extends Service {
             HudSender.Config cfg = inst.sender.getConfigSnapshot();
             snap.running = inst.running;
             snap.enabled = cfg.enabled;
-            snap.configHost = cfg.host;
-            snap.resolvedHost = inst.sender.getResolvedHost();
-            snap.udpPort = cfg.udpPort;
-            snap.tcpPort = cfg.tcpPort;
             snap.hz = cfg.hz;
-            snap.transport = cfg.transport;
             snap.usbConnected = inst.sender.isUsbConnected();
             snap.usbStatus = inst.sender.getUsbStatusText();
             snap.usbVidPid = inst.sender.getConnectedVidPid();
             snap.usbEndpointInfo = inst.sender.getSelectedEndpointInfo();
             snap.usbConsecutiveErrors = inst.sender.getConsecutiveErrors();
+            snap.simMode = inst.simMode;
+            snap.simLabel = inst.simLabel;
             snap.seq = inst.sender.getSeq();
             snap.txCount = inst.sender.getTxCount();
             snap.txErrors = inst.sender.getTxErrors();
@@ -219,12 +240,7 @@ public class HudBridgeService extends Service {
                 HudSender probe = new HudSender(ctx);
                 HudSender.Config cfg = probe.getConfigSnapshot();
                 snap.enabled = cfg.enabled;
-                snap.configHost = cfg.host;
-                snap.resolvedHost = probe.resolveTargetHost(false);
-                snap.udpPort = cfg.udpPort;
-                snap.tcpPort = cfg.tcpPort;
                 snap.hz = cfg.hz;
-                snap.transport = cfg.transport;
                 snap.usbConnected = probe.isUsbConnected();
                 snap.usbStatus = probe.getUsbStatusText();
                 probe.close();
@@ -351,22 +367,17 @@ public class HudBridgeService extends Service {
         HudBridgeService inst = sInstance;
         if (inst != null && inst.sender != null) {
             inst.sender.loadConfig(true);
-            inst.sender.resolveTargetHost(true);
         }
     }
 
-    static boolean saveConfig(Context ctx, boolean enabled, String host, int udpPort, int tcpPort, int hz, String transport) {
+    static boolean saveConfig(Context ctx, boolean enabled, int hz) {
         HudBridgeService inst = sInstance;
         if (inst != null && inst.sender != null) {
-            boolean ok = inst.sender.saveConfig(enabled, host, udpPort, tcpPort, hz, transport);
-            if (ok) {
-                inst.sender.resolveTargetHost(true);
-            }
-            return ok;
+            return inst.sender.saveConfig(enabled, hz);
         }
         try {
             HudSender probe = new HudSender(ctx);
-            boolean ok = probe.saveConfig(enabled, host, udpPort, tcpPort, hz, transport);
+            boolean ok = probe.saveConfig(enabled, hz);
             probe.close();
             return ok;
         } catch (Throwable ignored) {
@@ -374,40 +385,60 @@ public class HudBridgeService extends Service {
         }
     }
 
-    static boolean sendSimulationTelemetry(Context ctx, final int speedKmh, final String dir, final int distM,
-                                           final int camLimit, final int camDistM, final boolean camSection, final String lanesJson) {
-        final HudBridgeService inst = sInstance;
-        if (inst != null && inst.sender != null && inst.workerHandler != null) {
-            inst.workerHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        inst.sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson);
-                    } catch (Throwable ignored) {
-                    }
-                }
-            });
-            return true;
+    static boolean startStaticSimulation(Context ctx, String label, int speedKmh, String dir, int distM,
+                                         int camLimit, int camDistM, boolean camSection, String lanesJson) {
+        if (sInstance == null && ctx != null) {
+            start(ctx);
         }
-        if (ctx == null) {
+        HudBridgeService inst = sInstance;
+        if (inst == null) {
             return false;
         }
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                HudSender temp = null;
-                try {
-                    temp = new HudSender(ctx);
-                    temp.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson);
-                } catch (Throwable ignored) {
-                } finally {
-                    if (temp != null) {
-                        temp.close();
-                    }
-                }
-            }
-        }, "casper-hud-sim").start();
+        inst.simSpeedKmh = Math.max(0, Math.min(399, speedKmh));
+        inst.simDir = (dir != null && dir.length() > 0) ? dir : "NONE";
+        inst.simDistM = Math.max(0, distM);
+        inst.simCamLimit = Math.max(0, camLimit);
+        inst.simCamDistM = Math.max(0, camDistM);
+        inst.simCamSection = camSection;
+        inst.simLanesJson = lanesJson != null ? lanesJson : "";
+        inst.simStartMs = SystemClock.elapsedRealtime();
+        inst.simLabel = (label != null && label.length() > 0) ? label : "고정 프리셋";
+        inst.simMode = SIM_STATIC;
+        inst.triggerImmediateTick();
         return true;
+    }
+
+    static boolean startDrivingScenario(Context ctx) {
+        if (sInstance == null && ctx != null) {
+            start(ctx);
+        }
+        HudBridgeService inst = sInstance;
+        if (inst == null) {
+            return false;
+        }
+        inst.simStartMs = SystemClock.elapsedRealtime();
+        inst.simLabel = "주행 시나리오 (30초 루프)";
+        inst.simMode = SIM_SCENARIO;
+        inst.triggerImmediateTick();
+        return true;
+    }
+
+    static void stopSimulation() {
+        HudBridgeService inst = sInstance;
+        if (inst == null) {
+            return;
+        }
+        inst.simMode = SIM_OFF;
+        inst.simLabel = "";
+        inst.triggerImmediateTick();
+    }
+
+    private void triggerImmediateTick() {
+        Handler h = workerHandler;
+        if (running && h != null) {
+            h.removeCallbacks(tickRunnable);
+            h.post(tickRunnable);
+        }
     }
 
     static void sendSimulationMedia(Context ctx, String title, String artist, byte[] artBytes, boolean forceArt) {
@@ -462,8 +493,7 @@ public class HudBridgeService extends Service {
             final UsbDevice dev = (UsbDevice) intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
             if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
                 sender.getUsbHost().onDeviceDetached(dev);
-            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
-                    || HudUsbHost.ACTION_USB_PERMISSION.equals(action)) {
+            } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 Handler h = workerHandler;
                 if (h != null) {
                     h.post(new Runnable() {
@@ -471,6 +501,19 @@ public class HudBridgeService extends Service {
                         public void run() {
                             if (sender != null) {
                                 sender.getUsbHost().ensureConnected(true);
+                            }
+                        }
+                    });
+                }
+            } else if (HudUsbHost.ACTION_USB_PERMISSION.equals(action)) {
+                final boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                Handler h = workerHandler;
+                if (h != null) {
+                    h.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (sender != null) {
+                                sender.getUsbHost().onPermissionResult(dev, granted);
                             }
                         }
                     });
@@ -584,13 +627,22 @@ public class HudBridgeService extends Service {
         long now = SystemClock.elapsedRealtime();
 
         // 1) Read unified cluster speed (op=13 -> tx=33 fallback) + steady-speed GPS calibration
-        int speedKmh = 0;
+        int realSpeedKmh = 0;
         try {
             int cal = SpeedCalibrator.get(this).sampleAndGetCalibratedSpeed();
             if (cal >= 0) {
-                speedKmh = Math.max(0, Math.min(399, cal));
+                realSpeedKmh = Math.max(0, Math.min(399, cal));
             }
         } catch (Throwable ignored) {
+        }
+
+        // Automotive safety guard: never let simulator mask live vehicle motion
+        int curSimMode = simMode;
+        if (curSimMode != SIM_OFF && realSpeedKmh >= 3) {
+            simMode = SIM_OFF;
+            simLabel = "";
+            curSimMode = SIM_OFF;
+            Log.i("CasperHUD-TX", "Auto-stopped HUD simulation: live vehicle motion detected (" + realSpeedKmh + " km/h)");
         }
 
         // 2) Poll vehicle-mod op=11 every 200ms
@@ -599,58 +651,138 @@ public class HudBridgeService extends Service {
             pollVehicleHud();
         }
 
-        // 3) Priority merge: Wireless AA (<=15s) > Stock Navi (<=15s) > NONE
-        boolean aaTbtFresh = aaLive && aaTbtMs > 0L && (now - aaTbtMs) <= STALE_MS;
-        boolean stockTbtFresh = stockTbtAgeMs >= 0L && stockTbtAgeMs <= STALE_MS && !"NONE".equals(stockTbtDir);
-        String source = "NONE";
-        String dir = "NONE";
-        int distM = 0;
-        if (aaTbtFresh) {
-            source = "AA";
-            dir = aaDir;
-            distM = aaDistM;
-        } else if (stockTbtFresh) {
-            source = "STOCK";
-            dir = stockTbtDir;
-            distM = stockTbtDistM;
-        }
+        int speedKmh;
+        String source;
+        String dir;
+        int distM;
+        int camLimit;
+        int camDistM;
+        boolean camSection;
+        String lanesJson;
 
-        boolean aaLanesFresh = aaLanesMs > 0L && (now - aaLanesMs) <= STALE_MS && aaLanesJson.length() > 2;
-        boolean stockLanesFresh = stockLanesAgeMs >= 0L && stockLanesAgeMs <= STALE_MS && stockLanesJson.length() > 2;
-        String lanesJson = aaLanesFresh ? aaLanesJson : (stockLanesFresh ? stockLanesJson : "");
-        if ("NONE".equals(source) && lanesJson.length() > 2) {
-            source = aaLanesFresh ? "AA" : "STOCK";
-        }
+        if (curSimMode == SIM_STATIC) {
+            speedKmh = simSpeedKmh;
+            source = "SIM(고정)";
+            dir = simDir;
+            distM = simDistM;
+            camLimit = simCamLimit;
+            camDistM = simCamDistM;
+            camSection = simCamSection;
+            lanesJson = simLanesJson;
+        } else if (curSimMode == SIM_SCENARIO) {
+            long elapsed = now - simStartMs;
+            if (elapsed < 0L) {
+                elapsed = 0L;
+            }
+            float sec = (elapsed % SCENARIO_PERIOD_MS) / 1000.0f;
+            if (sec < 6.0f) {
+                float t = sec / 6.0f;
+                speedKmh = Math.round(lerp(0f, 62f, t));
+                dir = "STRAIGHT";
+                distM = Math.round(lerp(450f, 340f, t));
+                camLimit = 0;
+                camDistM = 0;
+                camSection = false;
+                lanesJson = SCENARIO_LANES_STRAIGHT;
+            } else if (sec < 13.0f) {
+                float t = (sec - 6.0f) / 7.0f;
+                speedKmh = (t < 0.5f)
+                        ? Math.round(lerp(62f, 74f, t / 0.5f))
+                        : Math.round(lerp(74f, 48f, (t - 0.5f) / 0.5f));
+                dir = "RIGHT";
+                distM = Math.round(lerp(340f, 150f, t));
+                camLimit = 50;
+                camDistM = Math.round(lerp(350f, 30f, t));
+                camSection = true;
+                lanesJson = SCENARIO_LANES_RIGHT;
+            } else if (sec < 20.0f) {
+                float t = (sec - 13.0f) / 7.0f;
+                if (t < 0.55f) {
+                    float u = t / 0.55f;
+                    speedKmh = Math.round(lerp(48f, 28f, u));
+                    dir = "RIGHT";
+                    distM = Math.round(lerp(150f, 10f, u));
+                    lanesJson = SCENARIO_LANES_RIGHT;
+                } else {
+                    float u = (t - 0.55f) / 0.45f;
+                    speedKmh = Math.round(lerp(28f, 55f, u));
+                    dir = "LEFT";
+                    distM = Math.round(lerp(220f, 140f, u));
+                    lanesJson = SCENARIO_LANES_LEFT;
+                }
+                camLimit = 0;
+                camDistM = 0;
+                camSection = false;
+            } else if (sec < 26.0f) {
+                float t = (sec - 20.0f) / 6.0f;
+                speedKmh = (t < 0.45f)
+                        ? Math.round(lerp(55f, 68f, t / 0.45f))
+                        : Math.round(lerp(68f, 42f, (t - 0.45f) / 0.55f));
+                dir = "LEFT";
+                distM = Math.round(lerp(140f, 15f, t));
+                camLimit = 60;
+                camDistM = Math.round(lerp(240f, 40f, t));
+                camSection = false;
+                lanesJson = SCENARIO_LANES_LEFT;
+            } else {
+                float t = (sec - 26.0f) / 4.0f;
+                speedKmh = Math.round(lerp(42f, 0f, t));
+                dir = "NONE";
+                distM = 0;
+                camLimit = 0;
+                camDistM = 0;
+                camSection = false;
+                lanesJson = "";
+            }
+            source = "SIM(시나리오)";
+        } else {
+            speedKmh = realSpeedKmh;
+            // 3) Priority merge: Wireless AA (<=15s) > Stock Navi (<=15s) > NONE
+            boolean aaTbtFresh = aaLive && aaTbtMs > 0L && (now - aaTbtMs) <= STALE_MS;
+            boolean stockTbtFresh = stockTbtAgeMs >= 0L && stockTbtAgeMs <= STALE_MS && !"NONE".equals(stockTbtDir);
+            source = "NONE";
+            dir = "NONE";
+            distM = 0;
+            if (aaTbtFresh) {
+                source = "AA";
+                dir = aaDir;
+                distM = aaDistM;
+            } else if (stockTbtFresh) {
+                source = "STOCK";
+                dir = stockTbtDir;
+                distM = stockTbtDistM;
+            }
 
-        // 4) Speed camera merges even during Wireless AA
-        boolean camFresh = stockCamAgeMs >= 0L && stockCamAgeMs <= STALE_MS;
-        int camLimit = camFresh ? stockCamLimit : 0;
-        int camDistM = camFresh ? stockCamDistM : 0;
-        boolean camSection = camFresh && stockCamSection;
-        if (camLimit <= 0 && cachedSpdLimit > 0) {
-            camLimit = cachedSpdLimit;
-            if (cachedWarnZone != null) {
-                String wz = cachedWarnZone.toUpperCase(Locale.US);
-                if (wz.contains("SECTION") || cachedWarnZone.contains("구간")) {
-                    camSection = true;
+            boolean aaLanesFresh = aaLanesMs > 0L && (now - aaLanesMs) <= STALE_MS && aaLanesJson.length() > 2;
+            boolean stockLanesFresh = stockLanesAgeMs >= 0L && stockLanesAgeMs <= STALE_MS && stockLanesJson.length() > 2;
+            lanesJson = aaLanesFresh ? aaLanesJson : (stockLanesFresh ? stockLanesJson : "");
+            if ("NONE".equals(source) && lanesJson.length() > 2) {
+                source = aaLanesFresh ? "AA" : "STOCK";
+            }
+
+            // 4) Speed camera merges even during Wireless AA
+            boolean camFresh = stockCamAgeMs >= 0L && stockCamAgeMs <= STALE_MS;
+            camLimit = camFresh ? stockCamLimit : 0;
+            camDistM = camFresh ? stockCamDistM : 0;
+            camSection = camFresh && stockCamSection;
+            if (camLimit <= 0 && cachedSpdLimit > 0) {
+                camLimit = cachedSpdLimit;
+                if (cachedWarnZone != null) {
+                    String wz = cachedWarnZone.toUpperCase(Locale.US);
+                    if (wz.contains("SECTION") || cachedWarnZone.contains("구간")) {
+                        camSection = true;
+                    }
                 }
             }
         }
 
-        boolean changed = (speedKmh != lastSpeed)
-                || !source.equals(lastSource)
-                || !dir.equals(lastDir)
-                || (distM != lastDistM)
-                || (camLimit != lastCamLimit)
-                || (camDistM != lastCamDistM)
-                || (camSection != lastCamSection)
-                || !lanesJson.equals(lastLanesJson);
-
-        if (lanesJson.length() > 2 && !lanesJson.equals(lastLoggedLanes)) {
-            lastLoggedLanes = lanesJson;
-            logLaneGuidance(source, lanesJson);
-        } else if (lanesJson.length() == 0) {
-            lastLoggedLanes = "";
+        if (curSimMode == SIM_OFF) {
+            if (lanesJson.length() > 2 && !lanesJson.equals(lastLoggedLanes)) {
+                lastLoggedLanes = lanesJson;
+                logLaneGuidance(source, lanesJson);
+            } else if (lanesJson.length() == 0) {
+                lastLoggedLanes = "";
+            }
         }
 
         lastSpeed = speedKmh;
@@ -665,11 +797,21 @@ public class HudBridgeService extends Service {
         sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
                 vehTurnSignal, vehBcwLeft, vehBcwRight);
 
-        if (sender.isUsbConnected()) {
+        if (sender.isUsbConnected() || curSimMode != SIM_OFF) {
             int clampedHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, cfg.hz));
             return Math.max(50L, 1000L / clampedHz);
         }
         return 500L;
+    }
+
+    private static float lerp(float a, float b, float t) {
+        if (t <= 0f) {
+            return a;
+        }
+        if (t >= 1f) {
+            return b;
+        }
+        return a + (b - a) * t;
     }
 
     private void pollVehicleHud() {

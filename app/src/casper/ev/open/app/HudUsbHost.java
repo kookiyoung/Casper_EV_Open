@@ -9,7 +9,9 @@ import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
+import android.os.Build;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.util.Log;
 import java.io.BufferedReader;
 import java.io.File;
@@ -18,6 +20,7 @@ import java.nio.charset.Charset;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Unidirectional non-AOA USB Host transport for Gen5W -> Rooted Galaxy S9 HUD.
@@ -37,6 +40,11 @@ import java.util.Map;
 final class HudUsbHost {
 
     static final String TAG = "CasperHUD-USB";
+    static final String EMU_BRIDGE_TAG = "CasperHUD-EMU-L2";
+    static final String EMU_BRIDGE_MARK = "emu-bridge.on";
+    private static final int EMU_LOG_CHUNK_CHARS = 2400;
+    private static final boolean IS_EMULATOR = detectEmulator();
+    private static final AtomicInteger emuFrameSeq = new AtomicInteger(0);
     static final String ACTION_USB_PERMISSION = "casper.ev.open.app.HUD_USB_PERMISSION";
     static final String AOA_MARK_FILE = "hud-usb-aoa.mark";
 
@@ -59,6 +67,7 @@ final class HudUsbHost {
     static final int BULK_TIMEOUT_MS = 500;
     static final int MAX_CONSECUTIVE_ERRORS = 5;
     static final long REOPEN_DELAY_MS = 1000L;
+    static final long MAX_BACKOFF_DELAY_MS = 4000L;
     private static final int CHUNK_SIZE = 16384;
 
     // CDC-ACM control requests (USB CDC PSTN)
@@ -107,12 +116,69 @@ final class HudUsbHost {
     private volatile String connectedVidPid = "";
     private volatile String selectedEndpointInfo = "";
     private volatile int consecutiveErrors = 0;
+    private volatile int consecutiveDisconnectCycles = 0;
+    private volatile int lastPermRequestedDeviceId = -1;
     private volatile long totalTxCount = 0L;
     private volatile long totalTxErrors = 0L;
     private volatile long lastConnectAttemptMs = 0L;
     private volatile long reconnectNotBeforeMs = 0L;
+    private volatile long lastEmuMarkCheckMs = 0L;
+    private volatile boolean emuBridgeActive = false;
 
     private final CameraAckSnapshot emptyCamAck = new CameraAckSnapshot();
+
+    private static boolean detectEmulator() {
+        String fp = Build.FINGERPRINT != null ? Build.FINGERPRINT.toLowerCase(Locale.US) : "";
+        String model = Build.MODEL != null ? Build.MODEL.toLowerCase(Locale.US) : "";
+        String hw = Build.HARDWARE != null ? Build.HARDWARE.toLowerCase(Locale.US) : "";
+        String prod = Build.PRODUCT != null ? Build.PRODUCT.toLowerCase(Locale.US) : "";
+        return fp.contains("generic") || fp.contains("emulator")
+                || model.contains("sdk_phone") || model.contains("emulator")
+                || hw.contains("ranchu") || hw.contains("goldfish")
+                || prod.contains("sdk_phone") || prod.contains("generic");
+    }
+
+    private boolean isEmuBridgeEnabled() {
+        if (!IS_EMULATOR) {
+            return false;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if ((now - lastEmuMarkCheckMs) >= 1000L) {
+            lastEmuMarkCheckMs = now;
+            try {
+                emuBridgeActive = new File(appCtx.getFilesDir(), EMU_BRIDGE_MARK).isFile();
+            } catch (Throwable ignored) {
+                emuBridgeActive = false;
+            }
+        }
+        return emuBridgeActive;
+    }
+
+    private boolean emitEmuBridgeFrame(byte[] frame) {
+        try {
+            String b64 = Base64.encodeToString(frame, Base64.NO_WRAP);
+            int id = emuFrameSeq.incrementAndGet();
+            int len = b64.length();
+            int total = Math.max(1, (len + EMU_LOG_CHUNK_CHARS - 1) / EMU_LOG_CHUNK_CHARS);
+            for (int idx = 0; idx < total; idx++) {
+                int start = idx * EMU_LOG_CHUNK_CHARS;
+                int end = Math.min(len, start + EMU_LOG_CHUNK_CHARS);
+                Log.d(EMU_BRIDGE_TAG, "F:" + id + ":" + idx + "/" + total + ":" + b64.substring(start, end));
+            }
+            synchronized (connLock) {
+                connectedVidPid = "EMU->COM";
+                selectedEndpointInfo = "L2 원시 프레임 중계";
+                statusText = "에뮬레이터->S9 USB 중계 중";
+                consecutiveErrors = 0;
+                consecutiveDisconnectCycles = 0;
+                totalTxCount++;
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "EMU bridge emit failed: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
 
     HudUsbHost(Context ctx) {
         this.appCtx = ctx.getApplicationContext();
@@ -128,8 +194,11 @@ final class HudUsbHost {
 
     boolean isConnected() {
         synchronized (connLock) {
-            return connection != null && epOut != null;
+            if (connection != null && epOut != null) {
+                return true;
+            }
         }
+        return isEmuBridgeEnabled();
     }
 
     String getStatusText() {
@@ -428,11 +497,47 @@ final class HudUsbHost {
         if (!usbManager.hasPermission(target)) {
             connectedVidPid = vidPid;
             selectedEndpointInfo = "권한 대기";
-            statusText = "USB " + vidPid + " 권한 필요";
+            int devId = target.getDeviceId();
+            if (forceNow || devId != lastPermRequestedDeviceId) {
+                lastPermRequestedDeviceId = devId;
+                boolean reqOk = requestPermissionInternal(appCtx, target);
+                statusText = reqOk ? ("USB " + vidPid + " 권한 요청 중") : ("USB " + vidPid + " 권한 필요");
+            } else {
+                statusText = "USB " + vidPid + " 권한 필요";
+            }
             return false;
         }
 
         return openNonAoaInterface(target);
+    }
+
+    private boolean requestPermissionInternal(Context ctx, UsbDevice target) {
+        if (usbManager == null || target == null) {
+            return false;
+        }
+        try {
+            Intent permIntent = new Intent(ACTION_USB_PERMISSION);
+            permIntent.setPackage(appCtx.getPackageName());
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    ctx != null ? ctx : appCtx, 0, permIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+            usbManager.requestPermission(target, pi);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "requestPermission failed: " + t.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    void onPermissionResult(UsbDevice dev, boolean granted) {
+        if (granted) {
+            synchronized (connLock) {
+                reconnectNotBeforeMs = 0L;
+                consecutiveDisconnectCycles = 0;
+            }
+            ensureConnected(true);
+        } else {
+            statusText = "USB 권한 거부됨 (수동 재요청 필요)";
+        }
     }
 
     String requestPermissionForCandidate(Context ctx) {
@@ -448,12 +553,11 @@ final class HudUsbHost {
                 boolean ok = ensureConnected(true);
                 return ok ? ("권한 있음 · 연결 성공 (" + connectedVidPid + ")") : ("권한 있음 · " + statusText);
             }
-            Intent permIntent = new Intent(ACTION_USB_PERMISSION);
-            permIntent.setPackage(appCtx.getPackageName());
-            PendingIntent pi = PendingIntent.getBroadcast(
-                    ctx != null ? ctx : appCtx, 0, permIntent, PendingIntent.FLAG_UPDATE_CURRENT);
-            usbManager.requestPermission(target, pi);
-            return String.format(Locale.US, "권한 요청 발송 (%04x:%04x)", target.getVendorId(), target.getProductId());
+            lastPermRequestedDeviceId = target.getDeviceId();
+            if (requestPermissionInternal(ctx, target)) {
+                return String.format(Locale.US, "권한 요청 발송 (%04x:%04x)", target.getVendorId(), target.getProductId());
+            }
+            return "권한 요청 실패";
         } catch (Throwable t) {
             return "권한 요청 실패: " + t.getClass().getSimpleName();
         }
@@ -580,6 +684,13 @@ final class HudUsbHost {
         if (frame == null || frame.length < (L2_HEADER_SIZE + L2_TRAILER_SIZE)) {
             return false;
         }
+        boolean hasRealConn;
+        synchronized (connLock) {
+            hasRealConn = (connection != null && epOut != null);
+        }
+        if (!hasRealConn && isEmuBridgeEnabled()) {
+            return emitEmuBridgeFrame(frame);
+        }
         if (!ensureConnected(false)) {
             return false;
         }
@@ -623,35 +734,52 @@ final class HudUsbHost {
         }
 
         if (ok) {
-            consecutiveErrors = 0;
-            totalTxCount++;
+            synchronized (connLock) {
+                consecutiveErrors = 0;
+                consecutiveDisconnectCycles = 0;
+                totalTxCount++;
+            }
             return true;
         }
 
-        int errs = consecutiveErrors + 1;
-        consecutiveErrors = errs;
-        totalTxErrors++;
-        Log.w(TAG, "USB bulkTransfer err=" + lastErr + " consecutive=" + errs + "/" + MAX_CONSECUTIVE_ERRORS);
-        if (errs >= MAX_CONSECUTIVE_ERRORS) {
-            synchronized (connLock) {
+        synchronized (connLock) {
+            int errs = consecutiveErrors + 1;
+            consecutiveErrors = errs;
+            totalTxErrors++;
+            Log.w(TAG, "USB bulkTransfer err=" + lastErr + " consecutive=" + errs + "/" + MAX_CONSECUTIVE_ERRORS);
+            if (errs >= MAX_CONSECUTIVE_ERRORS) {
                 disconnectLocked();
                 consecutiveErrors = 0;
-                reconnectNotBeforeMs = SystemClock.elapsedRealtime() + REOPEN_DELAY_MS;
-                statusText = "연속 5회 오류 -> 해제 후 1초 뒤 재연결";
+                int cycles = consecutiveDisconnectCycles + 1;
+                consecutiveDisconnectCycles = cycles;
+                long backoffMs = REOPEN_DELAY_MS << Math.min(2, Math.max(0, cycles - 1));
+                if (backoffMs > MAX_BACKOFF_DELAY_MS) {
+                    backoffMs = MAX_BACKOFF_DELAY_MS;
+                }
+                reconnectNotBeforeMs = SystemClock.elapsedRealtime() + backoffMs;
+                if (cycles >= 2) {
+                    statusText = "S9 수신 대기 (USB ON 확인 · " + (backoffMs / 1000L) + "초 뒤 재시도)";
+                } else {
+                    statusText = "연속 5회 오류 -> 해제 후 1초 뒤 재연결";
+                }
+            } else {
+                statusText = "단방향 L2 송신 오류 (" + errs + "/" + MAX_CONSECUTIVE_ERRORS + ")";
             }
-        } else {
-            statusText = "단방향 L2 송신 오류 (" + errs + "/" + MAX_CONSECUTIVE_ERRORS + ")";
         }
         return false;
     }
 
     void onDeviceDetached(UsbDevice dev) {
         synchronized (connLock) {
+            if (dev == null || dev.getDeviceId() == lastPermRequestedDeviceId) {
+                lastPermRequestedDeviceId = -1;
+            }
             if (activeDevice != null && (dev == null || activeDevice.getDeviceId() == dev.getDeviceId())) {
                 disconnectLocked();
                 connectedVidPid = "";
                 selectedEndpointInfo = "";
                 consecutiveErrors = 0;
+                consecutiveDisconnectCycles = 0;
                 reconnectNotBeforeMs = 0L;
                 statusText = "USB 분리됨";
             }

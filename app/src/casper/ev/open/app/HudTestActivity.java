@@ -8,16 +8,15 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -41,6 +40,7 @@ public class HudTestActivity extends Activity {
     private TextView simStatusTv;
     private Button enabledBtn;
     private Button hzBtn;
+    private Button scenarioBtn;
     private boolean cfgEnabled = true;
     private int cfgHz = HudSender.DEFAULT_HZ;
     private byte[] cachedSimArt;
@@ -65,6 +65,18 @@ public class HudTestActivity extends Activity {
             gd.setStroke(Math.max(1, dp(1)), stroke);
         }
         return gd;
+    }
+
+    private StateListDrawable btnBg(int fill, int stroke, int radDp) {
+        int a = Color.alpha(fill);
+        int r = Math.min(255, Color.red(fill) + 52);
+        int g = Math.min(255, Color.green(fill) + 52);
+        int b = Math.min(255, Color.blue(fill) + 52);
+        int pressedFill = Color.argb(a, r, g, b);
+        StateListDrawable sld = new StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_pressed}, boxBg(pressedFill, 0xCCFFFFFF, radDp));
+        sld.addState(new int[]{}, boxBg(fill, stroke, radDp));
+        return sld;
     }
 
     @Override
@@ -287,41 +299,62 @@ public class HudTestActivity extends Activity {
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.50f);
         rLp.leftMargin = dp(12);
 
-        right.addView(makeSectionTitle("시뮬레이션 프리셋 (S9 수신 검증)"));
+        right.addView(makeSectionTitle("시뮬레이터 (20Hz 지속 송신 · 실차 주행 시 자동 정지)"));
 
         ScrollView simScroll = new ScrollView(this);
         LinearLayout simBox = new LinearLayout(this);
         simBox.setOrientation(LinearLayout.VERTICAL);
 
-        simBox.addView(makeBtn("72 km/h · 우회전 150m", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+        scenarioBtn = makeBtn("▶ 주행 시나리오 시작 (20Hz · 30초 루프)", 0xFF059669, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 72, "RIGHT", 150, 0, 0, false, "");
-                setStatus("전송됨: 72 km/h, RIGHT 150m");
+                HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(HudTestActivity.this);
+                if (snap.simMode != HudBridgeService.SIM_OFF) {
+                    HudBridgeService.stopSimulation();
+                    setStatus("시뮬레이션 정지됨 (실차 데이터 송신 복귀)");
+                } else {
+                    HudBridgeService.startDrivingScenario(HudTestActivity.this);
+                    HudBridgeService.sendSimulationMedia(HudTestActivity.this, "강변북로 Night Run", "Casper EV Audio", getSimArt(), true);
+                    setStatus("주행 시나리오 시작됨 (30초 루프: 가속→과속50구간→우/좌회전→정차)");
+                }
+                updateLiveView();
+            }
+        });
+        simBox.addView(scenarioBtn, marginTopHeight(6, dp(42)));
+
+        simBox.addView(makeBtn("72 km/h · 우회전 150m (고정 20Hz)", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.startStaticSimulation(HudTestActivity.this, "72 km/h 우회전", 72, "RIGHT", 150, 0, 0, false, "");
+                setStatus("20Hz 지속 송신 중: 72 km/h, RIGHT 150m");
+                updateLiveView();
             }
         }), marginTopHeight(6, dp(38)));
 
-        simBox.addView(makeBtn("과속카메라 50 km/h · 구간단속 300m", 0xFFB45309, Color.WHITE, new View.OnClickListener() {
+        simBox.addView(makeBtn("과속카메라 50 · 구간단속 300m (고정 20Hz)", 0xFFB45309, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 56, "STRAIGHT", 400, 50, 300, true, "");
-                setStatus("전송됨: 과속카메라 50 km/h, 구간단속 300m");
+                HudBridgeService.startStaticSimulation(HudTestActivity.this, "과속 50 구간단속", 56, "STRAIGHT", 400, 50, 300, true, "");
+                setStatus("20Hz 지속 송신 중: 과속카메라 50 km/h, 구간단속 300m");
+                updateLiveView();
             }
         }), marginTopHeight(6, dp(38)));
 
-        simBox.addView(makeBtn("4차로 안내 (좌 / 좌+직 추천)", 0xFF1D4ED8, Color.WHITE, new View.OnClickListener() {
+        simBox.addView(makeBtn("4차로 안내 (좌 / 좌+직 추천 · 고정 20Hz)", 0xFF1D4ED8, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 60, "LEFT", 120, 60, 250, false, SIM_LANES_4);
-                setStatus("전송됨: 4차로 안내 + LEFT 120m");
+                HudBridgeService.startStaticSimulation(HudTestActivity.this, "4차로 안내", 60, "LEFT", 120, 60, 250, false, SIM_LANES_4);
+                setStatus("20Hz 지속 송신 중: 4차로 안내 + LEFT 120m");
+                updateLiveView();
             }
         }), marginTopHeight(6, dp(38)));
 
-        simBox.addView(makeBtn("정차 초기화 (0 km/h · NONE)", 0xFF334155, Color.WHITE, new View.OnClickListener() {
+        simBox.addView(makeBtn("정차 고정 (0 km/h · NONE · 20Hz)", 0xFF334155, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                HudBridgeService.sendSimulationTelemetry(HudTestActivity.this, 0, "NONE", 0, 0, 0, false, "");
-                setStatus("전송됨: 정차 초기화");
+                HudBridgeService.startStaticSimulation(HudTestActivity.this, "정차 0 km/h", 0, "NONE", 0, 0, 0, false, "");
+                setStatus("20Hz 지속 송신 중: 정차 고정 (0 km/h · NONE)");
+                updateLiveView();
             }
         }), marginTopHeight(6, dp(38)));
 
@@ -383,7 +416,7 @@ public class HudTestActivity extends Activity {
     private void updateToggleLabels() {
         if (enabledBtn != null) {
             enabledBtn.setText(cfgEnabled ? "송신: ON" : "송신: OFF");
-            enabledBtn.setBackgroundDrawable(boxBg(cfgEnabled ? 0xFF065F46 : 0xFF475569, 0x44FFFFFF, 8));
+            enabledBtn.setBackgroundDrawable(btnBg(cfgEnabled ? 0xFF065F46 : 0xFF475569, 0x44FFFFFF, 8));
         }
         if (hzBtn != null) {
             hzBtn.setText("주기: " + cfgHz + " Hz");
@@ -391,8 +424,7 @@ public class HudTestActivity extends Activity {
     }
 
     private void saveConf() {
-        boolean ok = HudBridgeService.saveConfig(this, cfgEnabled, "auto",
-                HudSender.DEFAULT_UDP_PORT, HudSender.DEFAULT_TCP_PORT, cfgHz, "usb");
+        boolean ok = HudBridgeService.saveConfig(this, cfgEnabled, cfgHz);
         if (ok) {
             if (cfgEnabled) {
                 HudBridgeService.start(this);
@@ -409,13 +441,24 @@ public class HudTestActivity extends Activity {
             return;
         }
         HudBridgeService.LiveSnapshot s = HudBridgeService.getLiveSnapshot(this);
+        boolean simActive = s.simMode != HudBridgeService.SIM_OFF;
+        String simSuffix = simActive ? ("  [SIM: " + (s.simLabel != null ? s.simLabel : "ON") + "]") : "";
+        if (scenarioBtn != null) {
+            if (simActive) {
+                scenarioBtn.setText("■ 시뮬레이션 정지 (실차 복귀)");
+                scenarioBtn.setBackgroundDrawable(btnBg(0xFFDC2626, 0x33FFFFFF, 8));
+            } else {
+                scenarioBtn.setText("▶ 주행 시나리오 시작 (20Hz · 30초 루프)");
+                scenarioBtn.setBackgroundDrawable(btnBg(0xFF059669, 0x33FFFFFF, 8));
+            }
+        }
         String laneInfo = (s.lanesJson != null && s.lanesJson.length() > 2) ? s.lanesJson : "(없음)";
         String gearSas = (s.gear != null && s.gear.length() > 0 ? ("기어:" + s.gear) : "기어:-")
                 + " · 조향:" + (s.sasAngle != null && s.sasAngle.length() > 0 ? s.sasAngle : "-")
                 + " · 방향지시:" + (s.turnSignal != null ? s.turnSignal : "NONE");
         String vidPidStr = (s.usbVidPid != null && s.usbVidPid.length() > 0) ? s.usbVidPid : "미연결";
         String epStr = (s.usbEndpointInfo != null && s.usbEndpointInfo.length() > 0) ? s.usbEndpointInfo : "미선택";
-        liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF") + "  ·  " + s.hz + "Hz"
+        liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF") + "  ·  " + s.hz + "Hz" + simSuffix
                 + "\n연결: " + (s.usbConnected ? "직결됨 (" + s.usbStatus + ")" : s.usbStatus)
                 + "\nVID:PID: " + vidPidStr + "  ·  인터페이스/EP: " + epStr
                 + "\nTX: " + s.txCount + "건 (seq=" + s.seq + ")  ·  연속 에러: " + s.usbConsecutiveErrors + "/" + HudUsbHost.MAX_CONSECUTIVE_ERRORS + " (누적 " + s.txErrors + ")"
@@ -489,40 +532,10 @@ public class HudTestActivity extends Activity {
         b.setTextColor(fg);
         b.setTextSize(12.0f);
         b.setAllCaps(false);
-        b.setBackgroundDrawable(boxBg(bg, 0x33FFFFFF, 8));
+        b.setBackgroundDrawable(btnBg(bg, 0x33FFFFFF, 8));
         b.setPadding(dp(10), 0, dp(10), 0);
         b.setOnClickListener(onClick);
         return b;
-    }
-
-    private EditText makeEditText(String val, int inputType) {
-        EditText et = new EditText(this);
-        et.setText(val);
-        et.setTextColor(0xFFF8FAFC);
-        et.setTextSize(12.0f);
-        et.setInputType(inputType);
-        et.setSingleLine(true);
-        et.setPadding(dp(8), dp(4), dp(8), dp(4));
-        et.setBackgroundDrawable(boxBg(0xFF0B1220, 0xFF334155, 6));
-        return et;
-    }
-
-    private EditText addLabeledInput(LinearLayout parent, String label, String val, int inputType) {
-        EditText et = makeEditText(val, inputType);
-        parent.addView(wrapSmallField(label, et), marginTop(6));
-        return et;
-    }
-
-    private LinearLayout wrapSmallField(String label, EditText et) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setTextColor(0xFF94A3B8);
-        tv.setTextSize(10.5f);
-        box.addView(tv);
-        box.addView(et, marginTopHeight(2, dp(34)));
-        return box;
     }
 
     private LinearLayout.LayoutParams marginTop(int topDp) {
@@ -537,13 +550,5 @@ public class HudTestActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, heightPx);
         lp.topMargin = dp(topDp);
         return lp;
-    }
-
-    private static int parseEt(EditText et, int fallback) {
-        try {
-            return Integer.parseInt(et.getText().toString().trim());
-        } catch (Throwable ignored) {
-            return fallback;
-        }
     }
 }
