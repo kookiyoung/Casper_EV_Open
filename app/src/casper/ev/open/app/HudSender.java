@@ -31,12 +31,11 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Independent ultra-low-latency transmitter for Galaxy S9 HUD (Casper-S9-HUD).
- * - UDP :50500 real-time telemetry (non-blocking, monotonic seq, single MTU JSON)
- * - HTTP POST /media or TCP NDJSON :50501 on a dedicated low-priority thread with coalescing
- * - 160x160 JPEG Base64 resize, 64-track LRU cache, single retry on "need_art":true
- * - USB RNDIS auto-discovery (/proc/net/route -> /proc/net/arp -> NetworkInterface)
- * - hud.conf 5-second hot reload
+ * Unidirectional ultra-low-latency transmitter for Galaxy S9 HUD (Casper-S9-HUD).
+ * - Pure non-AOA USB CDC-ACM / Bulk L2 framing (0xAA 0x55, uint16 LE, CRC16-CCITT-FALSE).
+ * - Zero network sockets (no UDP/TCP/HTTP/RNDIS).
+ * - Fire-and-forget 20Hz telemetry & coalesced media JSON with 64-track LRU artwork cache.
+ * - hud.conf 5-second hot reload.
  *
  * Strictly compatible with Android 4.4.2 (API 19) / Java 7-8.
  */
@@ -45,7 +44,7 @@ final class HudSender {
     static final String CONF_NAME = "hud.conf";
     static final int DEFAULT_UDP_PORT = 50500;
     static final int DEFAULT_TCP_PORT = 50501;
-    static final int DEFAULT_HZ = 15;
+    static final int DEFAULT_HZ = 20;
     static final int MIN_HZ = 10;
     static final int MAX_HZ = 20;
     static final int MAX_ART_PX = 160;
@@ -60,12 +59,12 @@ final class HudSender {
 
     static final class Config {
         volatile boolean enabled = true;
-        volatile String host = "auto";
+        volatile String host = "usb";
         volatile int udpPort = DEFAULT_UDP_PORT;
         volatile int tcpPort = DEFAULT_TCP_PORT;
         volatile int hz = DEFAULT_HZ;
-        volatile String transport = "usb"; // "usb" (AOA/Bulk direct), "auto", "http", or "tcp"
-        volatile String chudTcp = ""; // Optional emulation-only CHUD TCP bridge (host:port)
+        volatile String transport = "usb"; // Pure unidirectional USB L2 only
+        volatile String chudTcp = "";
 
         Config copy() {
             Config c = new Config();
@@ -136,6 +135,18 @@ final class HudSender {
 
     String getUsbStatusText() {
         return usbHost.getStatusText();
+    }
+
+    String getConnectedVidPid() {
+        return usbHost.getConnectedVidPid();
+    }
+
+    String getSelectedEndpointInfo() {
+        return usbHost.getSelectedEndpointInfo();
+    }
+
+    int getConsecutiveErrors() {
+        return usbHost.getConsecutiveErrors();
     }
 
     boolean isUsbConnected() {
@@ -244,9 +255,8 @@ final class HudSender {
                 config.udpPort = udpPort;
                 config.tcpPort = tcpPort;
                 config.hz = hz;
-                config.transport = transport;
-                config.chudTcp = chudTcp;
-                usbHost.setDebugTcpEndpoint(chudTcp);
+                config.transport = "usb";
+                config.chudTcp = "";
                 if (!host.equals(prevHost)) {
                     lastResolveMs = 0L;
                     cachedAddr = null;
@@ -644,52 +654,17 @@ final class HudSender {
         if (!config.enabled || closed) {
             return false;
         }
-        String mode = normalizeTransport(config.transport);
         long s = seq.incrementAndGet();
         String json = buildTelemetryJson(s, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
                 turnSignal, bcwLeft, bcwRight);
-
-        if ("usb".equals(mode) || "auto".equals(mode)) {
-            if (usbHost.sendJsonFrame(HudUsbHost.TYPE_TELEMETRY, json, 200)) {
-                resolvedHost = "USB-AOA";
-                txCount.incrementAndGet();
-                return true;
-            }
-            if ("usb".equals(mode)) {
-                resolvedHost = usbHost.getStatusText();
-                return false;
-            }
-        }
-
-        String host = resolveTargetHost(false);
-        if (host == null || host.length() == 0) {
-            return false;
-        }
-        try {
-            InetAddress addr = cachedAddr;
-            if (addr == null || !host.equals(cachedAddrHost)) {
-                addr = InetAddress.getByName(host);
-                cachedAddr = addr;
-                cachedAddrHost = host;
-            }
-            DatagramSocket sock = udpSocket;
-            if (sock == null || sock.isClosed()) {
-                sock = new DatagramSocket();
-                udpSocket = sock;
-            }
-            byte[] buf = json.getBytes(UTF8);
-            DatagramPacket pkt = new DatagramPacket(buf, buf.length, addr, config.udpPort);
-            sock.send(pkt);
+        if (usbHost.sendL2Json(HudUsbHost.L2_TYPE_HUD_JSON, json)) {
+            resolvedHost = "USB-L2";
             txCount.incrementAndGet();
             return true;
-        } catch (Throwable ignored) {
-            txErrors.incrementAndGet();
-            closeUdpSocket();
-            lastResolveMs = 0L;
-            cachedAddr = null;
-            cachedAddrHost = "";
-            return false;
         }
+        txErrors.set(usbHost.getTotalTxErrors());
+        resolvedHost = usbHost.getStatusText();
+        return false;
     }
 
     boolean sendCameraFrame(int format, int width, int height, int camSeq, long sentElapsedMs, byte[] data, int offset, int length) {
@@ -761,13 +736,6 @@ final class HudSender {
         if (!config.enabled) {
             return;
         }
-        String mode = normalizeTransport(config.transport);
-        boolean useUsb = "usb".equals(mode) || ("auto".equals(mode) && usbHost.ensureConnected(false));
-        String host = useUsb ? "USB-AOA" : resolveTargetHost(false);
-        if (!useUsb && (host == null || host.length() == 0)) {
-            lastMediaStatus = "S9 대상 미연결 (" + usbHost.getStatusText() + ")";
-            return;
-        }
         String trackId = computeTrackId(job.title, job.artist);
         boolean inCache;
         synchronized (lruLock) {
@@ -779,37 +747,20 @@ final class HudSender {
             artB64 = encodeResizedJpegBase64(job.artBytes);
         }
 
-        String resp = useUsb
-                ? usbHost.sendMediaAndWaitAck(buildMediaJson(trackId, job.title, job.artist, artB64), 2000L)
-                : sendMediaOnce(host, config.tcpPort, mode, trackId, job.title, job.artist, artB64);
-        if (resp == null) {
-            lastMediaStatus = useUsb ? ("USB 미디어 전송 실패 (" + usbHost.getStatusText() + ")") : ("전송 실패 (" + host + ":" + config.tcpPort + ")");
+        String mediaJson = buildMediaJson(trackId, job.title, job.artist, artB64);
+        boolean ok = usbHost.sendL2Json(HudUsbHost.L2_TYPE_MEDIA_JSON, mediaJson);
+        if (!ok) {
+            lastMediaStatus = "USB L2 미디어 전송 실패 (" + usbHost.getStatusText() + ")";
             return;
         }
-        if (resp.contains("\"art_cached\":true")) {
+        if (artB64 != null) {
             synchronized (lruLock) {
                 cachedTrackIds.put(trackId, Boolean.TRUE);
             }
-            lastMediaStatus = (useUsb ? "[USB] " : "") + (artB64 != null ? "아트 포함 전송 완료" : "캐시 히트 전송 완료") + " (" + trackId + ")";
-            return;
+            lastMediaStatus = "[USB-L2] 단방향 아트 포함 전송 (" + trackId + ")";
+        } else {
+            lastMediaStatus = "[USB-L2] 단방향 메타 전송 (" + trackId + ")";
         }
-        // Single retry with artwork if S9 reported need_art:true
-        if (artB64 == null && job.artBytes != null && job.artBytes.length > 0 && resp.contains("\"need_art\":true")) {
-            String retryArt = encodeResizedJpegBase64(job.artBytes);
-            String retryResp = useUsb
-                    ? usbHost.sendMediaAndWaitAck(buildMediaJson(trackId, job.title, job.artist, retryArt), 2000L)
-                    : sendMediaOnce(host, config.tcpPort, mode, trackId, job.title, job.artist, retryArt);
-            if (retryResp != null && retryResp.contains("\"art_cached\":true")) {
-                synchronized (lruLock) {
-                    cachedTrackIds.put(trackId, Boolean.TRUE);
-                }
-                lastMediaStatus = (useUsb ? "[USB] " : "") + "need_art 재전송 성공 (" + trackId + ")";
-            } else {
-                lastMediaStatus = (useUsb ? "[USB] " : "") + "need_art 재전송 실패 (" + trackId + ")";
-            }
-            return;
-        }
-        lastMediaStatus = (useUsb ? "[USB] " : "") + "응답 수신 (" + trackId + ")";
     }
 
     private static String buildMediaJson(String trackId, String title, String artist, String artB64) {

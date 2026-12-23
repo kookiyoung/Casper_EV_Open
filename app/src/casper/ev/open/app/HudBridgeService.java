@@ -52,6 +52,9 @@ public class HudBridgeService extends Service {
         String transport = "usb";
         boolean usbConnected;
         String usbStatus = "USB 대기 중";
+        String usbVidPid = "";
+        String usbEndpointInfo = "";
+        int usbConsecutiveErrors;
         long seq;
         long txCount;
         long txErrors;
@@ -191,6 +194,9 @@ public class HudBridgeService extends Service {
             snap.transport = cfg.transport;
             snap.usbConnected = inst.sender.isUsbConnected();
             snap.usbStatus = inst.sender.getUsbStatusText();
+            snap.usbVidPid = inst.sender.getConnectedVidPid();
+            snap.usbEndpointInfo = inst.sender.getSelectedEndpointInfo();
+            snap.usbConsecutiveErrors = inst.sender.getConsecutiveErrors();
             snap.seq = inst.sender.getSeq();
             snap.txCount = inst.sender.getTxCount();
             snap.txErrors = inst.sender.getTxErrors();
@@ -659,12 +665,11 @@ public class HudBridgeService extends Service {
         sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
                 vehTurnSignal, vehBcwLeft, vehBcwRight);
 
-        boolean active = (speedKmh > 0) || !"NONE".equals(dir) || (camLimit > 0) || (lanesJson.length() > 2) || changed;
-        if (active) {
+        if (sender.isUsbConnected()) {
             int clampedHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, cfg.hz));
             return Math.max(50L, 1000L / clampedHz);
         }
-        return 500L; // 2Hz idle heartbeat
+        return 500L;
     }
 
     private void pollVehicleHud() {

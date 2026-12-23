@@ -208,19 +208,6 @@ final class UsbCarPlayFirst {
         return null;
     }
 
-    static boolean isCasperHudAoaActive() {
-        try {
-            File mark = new File("/data/data/casper.ev.open.app/files/hud-usb-aoa.mark");
-            if (!mark.isFile()) {
-                return false;
-            }
-            long age = Math.abs(System.currentTimeMillis() - mark.lastModified());
-            return age <= 35000L;
-        } catch (Throwable unused) {
-            return false;
-        }
-    }
-
     static boolean projectionDevice(UsbDevice usbDevice) {
         if (usbDevice == null) {
             return false;
@@ -231,9 +218,6 @@ final class UsbCarPlayFirst {
             return true;
         }
         if (vendorId == AOA_VENDOR && productId >= 11520 && productId <= 11525) {
-            if (isCasperHudAoaActive()) {
-                return false;
-            }
             return true;
         }
         return false;

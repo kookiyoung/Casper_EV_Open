@@ -13,24 +13,24 @@ import android.os.SystemClock;
 import android.util.Log;
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.FileReader;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.charset.Charset;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * Direct USB AOA / Bulk Host transport for Gen5W -> Galaxy S9 HUD.
- * - Keeps main-phone Wireless Android Auto undisturbed (no Wi-Fi/tethering/BT needed).
- * - Switches Samsung S9 (VID 0x04E8) into custom AOA profile (CasperEV / CasperS9HUD)
- *   and opens USB Bulk IN/OUT stream, or uses an already-exposed vendor Bulk interface.
- * - Writes world-readable hud-usb-aoa.mark so wireless-mod UsbCarPlayFirst ignores our S9 AOA device.
- * - Uses CHUD binary length-prefixed framing matching Casper-S9-HUD UsbFrameCodec.kt.
+ * Unidirectional non-AOA USB Host transport for Gen5W -> Rooted Galaxy S9 HUD.
+ * - Completely avoids Android Open Accessory (18d1:2d00..2d05) so Wireless Android Auto
+ *   on the main phone is never disturbed.
+ * - Zero network sockets (no TCP/UDP/HTTP/RNDIS).
+ * - Selects CDC-ACM Data (0x0A) Bulk OUT first (configuring companion CDC COMM 0x02),
+ *   or a dedicated non-ADB / non-MTP Vendor-Specific (0xFF) Bulk OUT interface.
+ * - Sends fire-and-forget L2 frames:
+ *     [SYNC 2B: 0xAA 0x55] [TYPE 1B] [LENGTH 2B: uint16 LE] [PAYLOAD N] [CRC16 2B: uint16 LE]
+ *   CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over [TYPE, LENGTH_LO, LENGTH_HI, PAYLOAD...].
+ * - Fault tolerance: bulkTransfer timeout 500ms; only releases/closes after 5 consecutive errors,
+ *   then waits 1 second before automatic reopen.
  *
  * Strictly Android 4.4.2 (API 19) / Java 7-8 compatible.
  */
@@ -46,32 +46,38 @@ final class HudUsbHost {
     static final int PID_AOA_MAX = 0x2D05;
     static final int VID_APPLE = 0x05AC;
 
-    static final String AOA_MANUFACTURER = "CasperEV";
-    static final String AOA_MODEL = "CasperS9HUD";
-    static final String AOA_DESCRIPTION = "Casper EV Open HUD Link";
-    static final String AOA_VERSION = "1.0";
-    static final String AOA_URI = "https://github.com/kookiyoung/Casper_EV_Open";
-    static final String AOA_SERIAL = "CASPER-HUD-01";
+    // Unidirectional L2 frame protocol constants
+    static final byte L2_SYNC_0 = (byte) 0xAA;
+    static final byte L2_SYNC_1 = (byte) 0x55;
+    static final byte L2_TYPE_HUD_JSON = 0x01;
+    static final byte L2_TYPE_MEDIA_JSON = 0x02;
+    static final int L2_HEADER_SIZE = 5;
+    static final int L2_TRAILER_SIZE = 2;
+    static final int L2_MAX_PAYLOAD = 65535;
 
-    static final byte MAGIC_0 = 0x43; // 'C'
-    static final byte MAGIC_1 = 0x48; // 'H'
-    static final byte MAGIC_2 = 0x55; // 'U'
-    static final byte MAGIC_3 = 0x44; // 'D'
+    // Transfer & recovery parameters
+    static final int BULK_TIMEOUT_MS = 500;
+    static final int MAX_CONSECUTIVE_ERRORS = 5;
+    static final long REOPEN_DELAY_MS = 1000L;
+    private static final int CHUNK_SIZE = 16384;
+
+    // CDC-ACM control requests (USB CDC PSTN)
+    private static final int CDC_SET_LINE_CODING = 0x20;
+    private static final int CDC_SET_CONTROL_LINE_STATE = 0x22;
+    private static final int CDC_REQ_TYPE_OUT_CLASS_IF = 0x21;
+
+    // Legacy compile-time camera constants preserved so CameraLabActivity compiles untouched (camera work on hold)
     static final int HEADER_SIZE = 9;
-    static final int MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
-
     static final byte TYPE_TELEMETRY = 0x01;
     static final byte TYPE_MEDIA = 0x02;
     static final byte TYPE_MEDIA_ACK = 0x03;
     static final byte TYPE_CAMERA = 0x04;
     static final byte TYPE_CAMERA_ACK = 0x05;
-
     static final int CAM_FMT_JPEG = 1;
     static final int CAM_FMT_NV21 = 2;
     static final int CAM_FMT_RGB565 = 3;
     static final int CAM_HEADER_SIZE = 17;
 
-    private static final int CHUNK_SIZE = 16384;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     static final class CameraAckSnapshot {
@@ -89,30 +95,24 @@ final class HudUsbHost {
     private final UsbManager usbManager;
     private final Object connLock = new Object();
     private final Object txLock = new Object();
-    private final Object ackLock = new Object();
 
     private UsbDevice activeDevice;
     private UsbDeviceConnection connection;
-    private UsbInterface claimedInterface;
+    private UsbInterface claimedDataIf;
+    private UsbInterface claimedCtrlIf;
     private UsbEndpoint epOut;
-    private UsbEndpoint epIn;
-    private Thread rxThread;
-
-    // Optional emulation-only persistent CHUD TCP bridge (configured via chud_tcp=host:port in hud.conf)
-    private volatile String debugTcpEndpoint = "";
-    private Socket debugSocket;
-    private OutputStream debugOut;
-    private InputStream debugIn;
-    private Thread debugRxThread;
 
     private volatile boolean closed = false;
-    private volatile String statusText = "USB 대기 중";
+    private volatile String statusText = "USB 대기 중 (비-AOA)";
+    private volatile String connectedVidPid = "";
+    private volatile String selectedEndpointInfo = "";
+    private volatile int consecutiveErrors = 0;
+    private volatile long totalTxCount = 0L;
+    private volatile long totalTxErrors = 0L;
     private volatile long lastConnectAttemptMs = 0L;
-    private volatile long lastMarkTouchMs = 0L;
-    private volatile long lastAoaSwitchMs = 0L;
+    private volatile long reconnectNotBeforeMs = 0L;
 
-    private String pendingMediaAck = null;
-    private final CameraAckSnapshot lastCamAck = new CameraAckSnapshot();
+    private final CameraAckSnapshot emptyCamAck = new CameraAckSnapshot();
 
     HudUsbHost(Context ctx) {
         this.appCtx = ctx.getApplicationContext();
@@ -122,21 +122,13 @@ final class HudUsbHost {
         } catch (Throwable ignored) {
         }
         this.usbManager = mgr;
-    }
-
-    void setDebugTcpEndpoint(String hostPort) {
-        String clean = hostPort != null ? hostPort.trim() : "";
-        if (!clean.equals(debugTcpEndpoint)) {
-            debugTcpEndpoint = clean;
-            synchronized (connLock) {
-                closeDebugTcpLocked();
-            }
-        }
+        // Clean up any leftover AOA marker from earlier builds
+        clearAoaMark();
     }
 
     boolean isConnected() {
         synchronized (connLock) {
-            return (connection != null && epOut != null) || (debugSocket != null && debugOut != null && !debugSocket.isClosed());
+            return connection != null && epOut != null;
         }
     }
 
@@ -144,54 +136,83 @@ final class HudUsbHost {
         return statusText;
     }
 
+    String getConnectedVidPid() {
+        return connectedVidPid;
+    }
+
+    String getSelectedEndpointInfo() {
+        return selectedEndpointInfo;
+    }
+
+    int getConsecutiveErrors() {
+        return consecutiveErrors;
+    }
+
+    long getTotalTxCount() {
+        return totalTxCount;
+    }
+
+    long getTotalTxErrors() {
+        return totalTxErrors;
+    }
+
     CameraAckSnapshot getLastCameraAck() {
-        return lastCamAck;
+        return emptyCamAck;
     }
 
-    static byte[] encodeFrame(byte type, byte[] payload) {
+    /**
+     * CRC-16/CCITT-FALSE: poly=0x1021, init=0xFFFF, MSB-first, no reflect, no final XOR.
+     */
+    static int crc16CcittFalse(byte[] data, int offset, int length) {
+        int crc = 0xFFFF;
+        int end = offset + length;
+        for (int i = offset; i < end; i++) {
+            crc ^= (data[i] & 0xFF) << 8;
+            for (int bit = 0; bit < 8; bit++) {
+                if ((crc & 0x8000) != 0) {
+                    crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
+                } else {
+                    crc = (crc << 1) & 0xFFFF;
+                }
+            }
+        }
+        return crc & 0xFFFF;
+    }
+
+    /**
+     * Encodes a unidirectional L2 frame:
+     *   [0xAA][0x55][TYPE 1B][LEN_LO 1B][LEN_HI 1B][PAYLOAD N][CRC_LO 1B][CRC_HI 1B]
+     * CRC is computed over [TYPE, LEN_LO, LEN_HI, PAYLOAD...].
+     */
+    static byte[] encodeL2Frame(byte type, byte[] payload) {
         int len = payload != null ? payload.length : 0;
-        byte[] out = new byte[HEADER_SIZE + len];
-        out[0] = MAGIC_0;
-        out[1] = MAGIC_1;
-        out[2] = MAGIC_2;
-        out[3] = MAGIC_3;
-        out[4] = type;
-        out[5] = (byte) ((len >>> 24) & 0xFF);
-        out[6] = (byte) ((len >>> 16) & 0xFF);
-        out[7] = (byte) ((len >>> 8) & 0xFF);
-        out[8] = (byte) (len & 0xFF);
+        if (len > L2_MAX_PAYLOAD) {
+            return null;
+        }
+        byte[] out = new byte[L2_HEADER_SIZE + len + L2_TRAILER_SIZE];
+        out[0] = L2_SYNC_0;
+        out[1] = L2_SYNC_1;
+        out[2] = type;
+        out[3] = (byte) (len & 0xFF);
+        out[4] = (byte) ((len >>> 8) & 0xFF);
         if (len > 0) {
-            System.arraycopy(payload, 0, out, HEADER_SIZE, len);
+            System.arraycopy(payload, 0, out, L2_HEADER_SIZE, len);
         }
+        int crc = crc16CcittFalse(out, 2, 3 + len);
+        out[L2_HEADER_SIZE + len] = (byte) (crc & 0xFF);
+        out[L2_HEADER_SIZE + len + 1] = (byte) ((crc >>> 8) & 0xFF);
         return out;
     }
 
-    static byte[] encodeCameraPayload(int format, int width, int height, int seq, long sentElapsedMs, byte[] pixelBytes, int offset, int length) {
-        int safeLen = (pixelBytes != null && length > 0) ? length : 0;
-        byte[] out = new byte[CAM_HEADER_SIZE + safeLen];
-        out[0] = (byte) (format & 0xFF);
-        out[1] = (byte) ((width >>> 8) & 0xFF);
-        out[2] = (byte) (width & 0xFF);
-        out[3] = (byte) ((height >>> 8) & 0xFF);
-        out[4] = (byte) (height & 0xFF);
-        out[5] = (byte) ((seq >>> 24) & 0xFF);
-        out[6] = (byte) ((seq >>> 16) & 0xFF);
-        out[7] = (byte) ((seq >>> 8) & 0xFF);
-        out[8] = (byte) (seq & 0xFF);
-        for (int i = 0; i < 8; i++) {
-            out[9 + i] = (byte) ((sentElapsedMs >>> ((7 - i) * 8)) & 0xFFL);
-        }
-        if (safeLen > 0) {
-            System.arraycopy(pixelBytes, offset, out, CAM_HEADER_SIZE, safeLen);
-        }
-        return out;
-    }
-
+    // Legacy no-op header helpers preserved for CameraLabActivity compile compatibility
     static void writeFrameHeader(byte[] out, byte type, int payloadLen) {
-        out[0] = MAGIC_0;
-        out[1] = MAGIC_1;
-        out[2] = MAGIC_2;
-        out[3] = MAGIC_3;
+        if (out == null || out.length < HEADER_SIZE) {
+            return;
+        }
+        out[0] = 0x43;
+        out[1] = 0x48;
+        out[2] = 0x55;
+        out[3] = 0x44;
         out[4] = type;
         out[5] = (byte) ((payloadLen >>> 24) & 0xFF);
         out[6] = (byte) ((payloadLen >>> 16) & 0xFF);
@@ -200,6 +221,9 @@ final class HudUsbHost {
     }
 
     static void writeCameraHeader(byte[] out, int offset, int format, int width, int height, int seq, long sentElapsedMs) {
+        if (out == null || offset + CAM_HEADER_SIZE > out.length) {
+            return;
+        }
         out[offset] = (byte) (format & 0xFF);
         out[offset + 1] = (byte) ((width >>> 8) & 0xFF);
         out[offset + 2] = (byte) (width & 0xFF);
@@ -214,28 +238,171 @@ final class HudUsbHost {
         }
     }
 
-    boolean ensureConnected(boolean forceNow) {
-        if (closed) {
-            return false;
+    // Camera USB streaming intentionally disabled (on hold during L2 HUD migration)
+    boolean sendCameraFrame(int format, int width, int height, int seq, long sentElapsedMs, byte[] data, int offset, int length) {
+        return false;
+    }
+
+    boolean sendPreFramed(byte[] frame, int totalLen, int timeoutMs) {
+        return false;
+    }
+
+    private static boolean isIgnoredDevice(UsbDevice dev) {
+        if (dev == null) {
+            return true;
         }
-        String dbg = debugTcpEndpoint;
-        if (dbg != null && dbg.length() > 0) {
-            if (ensureDebugTcpConnected(dbg, forceNow)) {
-                return true;
+        int vid = dev.getVendorId();
+        int pid = dev.getProductId();
+        // Never touch Apple CarPlay or Google AOA devices
+        if (vid == VID_APPLE) {
+            return true;
+        }
+        if (vid == VID_GOOGLE_AOA && pid >= PID_AOA_MIN && pid <= PID_AOA_MAX) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isAdbInterface(UsbInterface uif) {
+        return uif.getInterfaceClass() == UsbConstants.USB_CLASS_VENDOR_SPEC
+                && uif.getInterfaceSubclass() == 0x42
+                && uif.getInterfaceProtocol() == 0x01;
+    }
+
+    private static boolean isMtpInterface(UsbInterface uif) {
+        int cls = uif.getInterfaceClass();
+        int sub = uif.getInterfaceSubclass();
+        int proto = uif.getInterfaceProtocol();
+        return cls == UsbConstants.USB_CLASS_STILL_IMAGE
+                || (cls == UsbConstants.USB_CLASS_VENDOR_SPEC && sub == 0xFF && proto == 0x00);
+    }
+
+    private static boolean isSamsungConnGadget(UsbDevice dev, UsbInterface uif) {
+        return dev != null
+                && dev.getVendorId() == VID_SAMSUNG
+                && uif.getInterfaceClass() == UsbConstants.USB_CLASS_VENDOR_SPEC
+                && (uif.getInterfaceSubclass() == 0xFF || uif.getInterfaceSubclass() == 0x42);
+    }
+
+    private static UsbEndpoint findBulkOut(UsbInterface uif) {
+        if (uif == null) {
+            return null;
+        }
+        for (int e = 0; e < uif.getEndpointCount(); e++) {
+            UsbEndpoint ep = uif.getEndpoint(e);
+            if (ep != null
+                    && ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK
+                    && ep.getDirection() == UsbConstants.USB_DIR_OUT) {
+                return ep;
             }
         }
-        if (usbManager == null) {
+        return null;
+    }
+
+    private static final class InterfaceSelection {
+        final UsbInterface dataIf;
+        final UsbInterface ctrlIf;
+        final UsbEndpoint outEp;
+        final boolean isCdc;
+
+        InterfaceSelection(UsbInterface dataIf, UsbInterface ctrlIf, UsbEndpoint outEp, boolean isCdc) {
+            this.dataIf = dataIf;
+            this.ctrlIf = ctrlIf;
+            this.outEp = outEp;
+            this.isCdc = isCdc;
+        }
+    }
+
+    private static InterfaceSelection selectNonAoaInterface(UsbDevice dev) {
+        if (dev == null) {
+            return null;
+        }
+        int ifCount = dev.getInterfaceCount();
+        UsbInterface cdcDataIf = null;
+        UsbEndpoint cdcOutEp = null;
+        UsbInterface cdcCtrlIf = null;
+        UsbInterface vendorIf = null;
+        UsbEndpoint vendorOutEp = null;
+
+        for (int i = 0; i < ifCount; i++) {
+            UsbInterface uif = dev.getInterface(i);
+            if (uif == null) {
+                continue;
+            }
+            int cls = uif.getInterfaceClass();
+            if (cls == UsbConstants.USB_CLASS_COMM && cdcCtrlIf == null) {
+                cdcCtrlIf = uif;
+            } else if (cls == UsbConstants.USB_CLASS_CDC_DATA && cdcDataIf == null) {
+                UsbEndpoint out = findBulkOut(uif);
+                if (out != null) {
+                    cdcDataIf = uif;
+                    cdcOutEp = out;
+                }
+            } else if (cls == UsbConstants.USB_CLASS_VENDOR_SPEC && vendorIf == null) {
+                if (!isAdbInterface(uif) && !isMtpInterface(uif) && !isSamsungConnGadget(dev, uif)) {
+                    UsbEndpoint out = findBulkOut(uif);
+                    if (out != null) {
+                        vendorIf = uif;
+                        vendorOutEp = out;
+                    }
+                }
+            }
+        }
+
+        if (cdcDataIf != null && cdcOutEp != null) {
+            return new InterfaceSelection(cdcDataIf, cdcCtrlIf, cdcOutEp, true);
+        }
+        if (vendorIf != null && vendorOutEp != null) {
+            return new InterfaceSelection(vendorIf, null, vendorOutEp, false);
+        }
+        return null;
+    }
+
+    private UsbDevice findCandidateDevice() {
+        HashMap<String, UsbDevice> list = usbManager.getDeviceList();
+        if (list == null || list.isEmpty()) {
+            return null;
+        }
+        UsbDevice samsungCandidate = null;
+        UsbDevice otherCdcCandidate = null;
+        for (UsbDevice dev : list.values()) {
+            if (isIgnoredDevice(dev)) {
+                continue;
+            }
+            if (dev.getVendorId() == VID_SAMSUNG) {
+                if (samsungCandidate == null) {
+                    samsungCandidate = dev;
+                }
+                if (selectNonAoaInterface(dev) != null) {
+                    return dev;
+                }
+            } else if (otherCdcCandidate == null) {
+                InterfaceSelection sel = selectNonAoaInterface(dev);
+                if (sel != null && sel.isCdc) {
+                    otherCdcCandidate = dev;
+                }
+            }
+        }
+        return samsungCandidate != null ? samsungCandidate : otherCdcCandidate;
+    }
+
+    boolean ensureConnected(boolean forceNow) {
+        if (closed || usbManager == null) {
             return false;
         }
         synchronized (connLock) {
             if (connection != null && epOut != null) {
-                touchAoaMark(false);
                 return true;
             }
         }
         long now = SystemClock.elapsedRealtime();
-        if (!forceNow && (now - lastConnectAttemptMs) < 2000L) {
-            return false;
+        if (!forceNow) {
+            if (now < reconnectNotBeforeMs) {
+                return false;
+            }
+            if ((now - lastConnectAttemptMs) < REOPEN_DELAY_MS) {
+                return false;
+            }
         }
         lastConnectAttemptMs = now;
 
@@ -247,59 +414,25 @@ final class HudUsbHost {
             return false;
         }
         if (list == null || list.isEmpty()) {
-            statusText = "USB 미연결 (04e8 미감지)";
+            statusText = "USB 미연결 (장치 없음)";
             return false;
         }
 
-        // Priority 1: Already in Google AOA mode (0x18D1:0x2D00..0x2D05)
-        UsbDevice aoaDev = null;
-        UsbDevice samsungDev = null;
-        for (UsbDevice dev : list.values()) {
-            if (dev == null) {
-                continue;
-            }
-            int vid = dev.getVendorId();
-            int pid = dev.getProductId();
-            if (vid == VID_GOOGLE_AOA && pid >= PID_AOA_MIN && pid <= PID_AOA_MAX) {
-                aoaDev = dev;
-                break;
-            }
-            if (vid == VID_SAMSUNG && samsungDev == null) {
-                samsungDev = dev;
-            }
-        }
-
-        if (aoaDev != null) {
-            if (!usbManager.hasPermission(aoaDev)) {
-                statusText = String.format(Locale.US, "AOA %04x:%04x 권한 필요", aoaDev.getVendorId(), aoaDev.getProductId());
-                return false;
-            }
-            return openBulkDevice(aoaDev, true);
-        }
-
-        if (samsungDev != null) {
-            if (!usbManager.hasPermission(samsungDev)) {
-                statusText = String.format(Locale.US, "삼성 %04x:%04x 감지 (권한 필요)", samsungDev.getVendorId(), samsungDev.getProductId());
-                return false;
-            }
-            // Attempt AOA switch (throttled so we don't spam while device re-enumerates)
-            if ((now - lastAoaSwitchMs) >= 3000L) {
-                lastAoaSwitchMs = now;
-                if (switchDeviceToAoa(samsungDev)) {
-                    statusText = "삼성 04e8 -> AOA 전환 전송됨 (재인식 대기)";
-                    return false;
-                }
-            }
-            // Fallback: try direct vendor bulk interface if present on Samsung device
-            if (openBulkDevice(samsungDev, false)) {
-                return true;
-            }
-            statusText = String.format(Locale.US, "삼성 %04x:%04x AOA 전환 대기", samsungDev.getVendorId(), samsungDev.getProductId());
+        UsbDevice target = findCandidateDevice();
+        if (target == null) {
+            statusText = "비-AOA 대상 장치 없음 (총 " + list.size() + "개)";
             return false;
         }
 
-        statusText = "USB 장치 " + list.size() + "개 (04e8/AOA 없음)";
-        return false;
+        String vidPid = String.format(Locale.US, "%04x:%04x", target.getVendorId(), target.getProductId());
+        if (!usbManager.hasPermission(target)) {
+            connectedVidPid = vidPid;
+            selectedEndpointInfo = "권한 대기";
+            statusText = "USB " + vidPid + " 권한 필요";
+            return false;
+        }
+
+        return openNonAoaInterface(target);
     }
 
     String requestPermissionForCandidate(Context ctx) {
@@ -307,35 +440,18 @@ final class HudUsbHost {
             return "UsbManager 없음";
         }
         try {
-            HashMap<String, UsbDevice> list = usbManager.getDeviceList();
-            if (list == null || list.isEmpty()) {
-                return "연결된 USB 장치 없음";
-            }
-            UsbDevice target = null;
-            for (UsbDevice dev : list.values()) {
-                if (dev == null) {
-                    continue;
-                }
-                int vid = dev.getVendorId();
-                int pid = dev.getProductId();
-                if (vid == VID_GOOGLE_AOA && pid >= PID_AOA_MIN && pid <= PID_AOA_MAX) {
-                    target = dev;
-                    break;
-                }
-                if (vid == VID_SAMSUNG && target == null) {
-                    target = dev;
-                }
-            }
+            UsbDevice target = findCandidateDevice();
             if (target == null) {
-                return "삼성(04e8) 또는 AOA(18d1) 장치 없음";
+                return "비-AOA 대상 USB 장치(삼성 04e8 / CDC-ACM) 없음";
             }
             if (usbManager.hasPermission(target)) {
                 boolean ok = ensureConnected(true);
-                return ok ? "권한 있음 · 즉시 연결 성공" : ("권한 있음 · " + statusText);
+                return ok ? ("권한 있음 · 연결 성공 (" + connectedVidPid + ")") : ("권한 있음 · " + statusText);
             }
             Intent permIntent = new Intent(ACTION_USB_PERMISSION);
             permIntent.setPackage(appCtx.getPackageName());
-            PendingIntent pi = PendingIntent.getBroadcast(ctx != null ? ctx : appCtx, 0, permIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+            PendingIntent pi = PendingIntent.getBroadcast(
+                    ctx != null ? ctx : appCtx, 0, permIntent, PendingIntent.FLAG_UPDATE_CURRENT);
             usbManager.requestPermission(target, pi);
             return String.format(Locale.US, "권한 요청 발송 (%04x:%04x)", target.getVendorId(), target.getProductId());
         } catch (Throwable t) {
@@ -343,448 +459,200 @@ final class HudUsbHost {
         }
     }
 
-    private boolean switchDeviceToAoa(UsbDevice dev) {
+    private boolean openNonAoaInterface(UsbDevice dev) {
+        String vidPid = String.format(Locale.US, "%04x:%04x", dev.getVendorId(), dev.getProductId());
+        InterfaceSelection sel = selectNonAoaInterface(dev);
+        if (sel == null) {
+            connectedVidPid = vidPid;
+            selectedEndpointInfo = "CDC/Bulk OUT 없음";
+            statusText = "USB " + vidPid + " 적합한 비-AOA Bulk OUT 인터페이스 없음";
+            return false;
+        }
+
         UsbDeviceConnection conn = null;
+        boolean ctrlClaimed = false;
+        boolean dataClaimed = false;
         try {
             conn = usbManager.openDevice(dev);
             if (conn == null) {
+                statusText = "USB openDevice 실패 (" + vidPid + ")";
                 return false;
             }
-            byte[] verBuf = new byte[2];
-            int verLen = conn.controlTransfer(0xC0, 51, 0, 0, verBuf, 2, 1000);
-            if (verLen < 2) {
-                Log.w(TAG, "AOA GET_PROTOCOL failed len=" + verLen);
-                return false;
+            if (sel.ctrlIf != null) {
+                ctrlClaimed = conn.claimInterface(sel.ctrlIf, true);
             }
-            int proto = (verBuf[0] & 0xFF) | ((verBuf[1] & 0xFF) << 8);
-            if (proto < 1) {
-                Log.w(TAG, "AOA unsupported protocol=" + proto);
-                return false;
-            }
-
-            // Mark BEFORE REQ 53 so wireless-mod UsbCarPlayFirst ignores the upcoming 18d1:2d00 attach!
-            touchAoaMark(true);
-
-            sendAoaString(conn, 0, AOA_MANUFACTURER);
-            sendAoaString(conn, 1, AOA_MODEL);
-            sendAoaString(conn, 2, AOA_DESCRIPTION);
-            sendAoaString(conn, 3, AOA_VERSION);
-            sendAoaString(conn, 4, AOA_URI);
-            sendAoaString(conn, 5, AOA_SERIAL);
-
-            int startRes = conn.controlTransfer(0x40, 53, 0, 0, null, 0, 1000);
-            Log.i(TAG, String.format(Locale.US, "AOA switch sent to %04x:%04x proto=%d res=%d",
-                    dev.getVendorId(), dev.getProductId(), proto, startRes));
-            return startRes >= 0;
-        } catch (Throwable t) {
-            Log.w(TAG, "AOA switch error: " + t.getMessage());
-            return false;
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.close();
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-    }
-
-    private static void sendAoaString(UsbDeviceConnection conn, int index, String val) {
-        byte[] raw = (val + "\0").getBytes(UTF8);
-        conn.controlTransfer(0x40, 52, 0, index, raw, raw.length, 1000);
-    }
-
-    private boolean openBulkDevice(UsbDevice dev, boolean isAoa) {
-        UsbInterface chosenIf = null;
-        UsbEndpoint foundOut = null;
-        UsbEndpoint foundIn = null;
-
-        int ifCount = dev.getInterfaceCount();
-        for (int i = 0; i < ifCount; i++) {
-            UsbInterface uif = dev.getInterface(i);
-            if (!isAoa && uif.getInterfaceClass() != UsbConstants.USB_CLASS_VENDOR_SPEC) {
-                continue;
-            }
-            UsbEndpoint out = null;
-            UsbEndpoint in = null;
-            for (int e = 0; e < uif.getEndpointCount(); e++) {
-                UsbEndpoint ep = uif.getEndpoint(e);
-                if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK) {
-                    if (ep.getDirection() == UsbConstants.USB_DIR_OUT && out == null) {
-                        out = ep;
-                    } else if (ep.getDirection() == UsbConstants.USB_DIR_IN && in == null) {
-                        in = ep;
+            dataClaimed = conn.claimInterface(sel.dataIf, true);
+            if (!dataClaimed) {
+                if (ctrlClaimed) {
+                    try {
+                        conn.releaseInterface(sel.ctrlIf);
+                    } catch (Throwable ignored) {
                     }
                 }
-            }
-            if (out != null && in != null) {
-                chosenIf = uif;
-                foundOut = out;
-                foundIn = in;
-                break;
-            }
-        }
-
-        if (chosenIf == null || foundOut == null || foundIn == null) {
-            return false;
-        }
-
-        UsbDeviceConnection conn = null;
-        try {
-            conn = usbManager.openDevice(dev);
-            if (conn == null) {
-                return false;
-            }
-            if (!conn.claimInterface(chosenIf, true)) {
                 conn.close();
+                statusText = "USB 인터페이스 점유 실패 (IF#" + sel.dataIf.getId() + ")";
                 return false;
+            }
+
+            if (sel.isCdc) {
+                configureCdcAcm(conn, sel.ctrlIf != null ? sel.ctrlIf.getId() : 0);
             }
         } catch (Throwable t) {
             if (conn != null) {
+                if (dataClaimed) {
+                    try {
+                        conn.releaseInterface(sel.dataIf);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (ctrlClaimed) {
+                    try {
+                        conn.releaseInterface(sel.ctrlIf);
+                    } catch (Throwable ignored) {
+                    }
+                }
                 try {
                     conn.close();
                 } catch (Throwable ignored) {
                 }
             }
+            statusText = "USB 열기 예외: " + t.getClass().getSimpleName();
             return false;
         }
+
+        String epDesc = String.format(Locale.US, "IF#%d %s (0x%02X) · EP 0x%02X OUT (%dB)",
+                sel.dataIf.getId(),
+                sel.isCdc ? "CDC-DATA" : "VENDOR",
+                sel.dataIf.getInterfaceClass(),
+                sel.outEp.getAddress(),
+                sel.outEp.getMaxPacketSize());
 
         synchronized (connLock) {
             disconnectLocked();
             activeDevice = dev;
             connection = conn;
-            claimedInterface = chosenIf;
-            epOut = foundOut;
-            epIn = foundIn;
-            if (isAoa) {
-                touchAoaMark(true);
-            }
-            statusText = String.format(Locale.US, "%s 연결 (%04x:%04x)",
-                    isAoa ? "USB AOA" : "USB Bulk", dev.getVendorId(), dev.getProductId());
-            startRxLoopLocked(conn, foundIn);
+            claimedDataIf = sel.dataIf;
+            claimedCtrlIf = ctrlClaimed ? sel.ctrlIf : null;
+            epOut = sel.outEp;
+            connectedVidPid = vidPid;
+            selectedEndpointInfo = epDesc;
+            consecutiveErrors = 0;
+            reconnectNotBeforeMs = 0L;
+            statusText = "단방향 L2 직결 (" + vidPid + ")";
         }
-        Log.i(TAG, statusText);
+        Log.i(TAG, "Opened non-AOA USB " + vidPid + " " + epDesc);
         return true;
     }
 
-    private void startRxLoopLocked(final UsbDeviceConnection conn, final UsbEndpoint inEp) {
-        Thread t = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                runRxLoop(conn, inEp);
-            }
-        }, "casper-hud-usb-rx");
-        t.setDaemon(true);
-        t.setPriority(Thread.NORM_PRIORITY - 1);
-        rxThread = t;
-        t.start();
-    }
-
-    private void runRxLoop(UsbDeviceConnection conn, UsbEndpoint inEp) {
-        byte[] readBuf = new byte[4096];
-        byte[] accum = new byte[8192];
-        int accumLen = 0;
-
-        while (!closed) {
-            synchronized (connLock) {
-                if (connection != conn) {
-                    break;
-                }
-            }
-            int n;
-            try {
-                n = conn.bulkTransfer(inEp, readBuf, readBuf.length, 500);
-            } catch (Throwable t) {
-                break;
-            }
-            if (n < 0) {
-                continue;
-            }
-            if (n == 0) {
-                continue;
-            }
-            if (accumLen + n > accum.length) {
-                accumLen = 0;
-            }
-            System.arraycopy(readBuf, 0, accum, accumLen, n);
-            accumLen += n;
-            accumLen = consumeFrames(accum, accumLen);
-        }
-    }
-
-    private int consumeFrames(byte[] buf, int len) {
-        int pos = 0;
-        while (pos + HEADER_SIZE <= len) {
-            if (buf[pos] != MAGIC_0 || buf[pos + 1] != MAGIC_1 || buf[pos + 2] != MAGIC_2 || buf[pos + 3] != MAGIC_3) {
-                pos++;
-                continue;
-            }
-            byte type = buf[pos + 4];
-            int plen = ((buf[pos + 5] & 0xFF) << 24)
-                    | ((buf[pos + 6] & 0xFF) << 16)
-                    | ((buf[pos + 7] & 0xFF) << 8)
-                    | (buf[pos + 8] & 0xFF);
-            if (plen < 0 || plen > MAX_PAYLOAD_BYTES) {
-                pos += 4;
-                continue;
-            }
-            if (pos + HEADER_SIZE + plen > len) {
-                break;
-            }
-            String json = new String(buf, pos + HEADER_SIZE, plen, UTF8);
-            handleIncomingFrame(type, json);
-            pos += HEADER_SIZE + plen;
-        }
-        int remain = len - pos;
-        if (remain > 0 && pos > 0) {
-            System.arraycopy(buf, pos, buf, 0, remain);
-        }
-        return remain;
-    }
-
-    private void handleIncomingFrame(byte type, String json) {
-        if (type == TYPE_MEDIA_ACK) {
-            synchronized (ackLock) {
-                pendingMediaAck = json;
-                ackLock.notifyAll();
-            }
-        } else if (type == TYPE_CAMERA_ACK) {
-            parseCameraAck(json);
-        }
-    }
-
-    private boolean ensureDebugTcpConnected(String hostPort, boolean forceNow) {
-        synchronized (connLock) {
-            if (debugSocket != null && debugOut != null && !debugSocket.isClosed()) {
-                return true;
-            }
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (!forceNow && (now - lastConnectAttemptMs) < 1500L) {
-            return false;
-        }
-        lastConnectAttemptMs = now;
-        int colon = hostPort.lastIndexOf(':');
-        if (colon <= 0) {
-            return false;
-        }
-        String host = hostPort.substring(0, colon).trim();
-        int port;
+    private static void configureCdcAcm(UsbDeviceConnection conn, int ctrlIfId) {
+        // SET_LINE_CODING: 115200 8N1 (little-endian 115200 = 0x0001C200)
+        byte[] lineCoding = new byte[]{
+            (byte) 0x00, (byte) 0xC2, (byte) 0x01, (byte) 0x00,
+            (byte) 0x00, (byte) 0x00, (byte) 0x08
+        };
         try {
-            port = Integer.parseInt(hostPort.substring(colon + 1).trim());
-        } catch (Throwable ignored) {
-            return false;
-        }
-        Socket s = new Socket();
-        try {
-            s.connect(new InetSocketAddress(host, port), 1500);
-            s.setTcpNoDelay(true);
-            s.setSoTimeout(500);
-            final OutputStream os = s.getOutputStream();
-            final InputStream is = s.getInputStream();
-            synchronized (connLock) {
-                closeDebugTcpLocked();
-                debugSocket = s;
-                debugOut = os;
-                debugIn = is;
-                statusText = "CHUD 직결(검증) " + hostPort;
-                final Socket rxSock = s;
-                Thread t = new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        runDebugRxLoop(rxSock, is);
-                    }
-                }, "casper-hud-chud-rx");
-                t.setDaemon(true);
-                debugRxThread = t;
-                t.start();
-            }
-            Log.i(TAG, statusText);
-            return true;
+            int r1 = conn.controlTransfer(CDC_REQ_TYPE_OUT_CLASS_IF, CDC_SET_LINE_CODING, 0, ctrlIfId, lineCoding, lineCoding.length, 500);
+            int r2 = conn.controlTransfer(CDC_REQ_TYPE_OUT_CLASS_IF, CDC_SET_CONTROL_LINE_STATE, 0x0003, ctrlIfId, null, 0, 500);
+            Log.i(TAG, "CDC-ACM configured if=" + ctrlIfId + " lineCoding=" + r1 + " dtrRts=" + r2);
         } catch (Throwable t) {
-            try {
-                s.close();
-            } catch (Throwable ignored) {
-            }
-            statusText = "CHUD(검증) 연결 실패: " + hostPort;
-            return false;
+            Log.w(TAG, "CDC-ACM controlTransfer ignored: " + t.getMessage());
         }
-    }
-
-    private void runDebugRxLoop(Socket sock, InputStream is) {
-        byte[] readBuf = new byte[4096];
-        byte[] accum = new byte[8192];
-        int accumLen = 0;
-        while (!closed) {
-            synchronized (connLock) {
-                if (debugSocket != sock || sock.isClosed()) {
-                    break;
-                }
-            }
-            int n;
-            try {
-                n = is.read(readBuf);
-            } catch (java.net.SocketTimeoutException ste) {
-                continue;
-            } catch (Throwable t) {
-                break;
-            }
-            if (n < 0) {
-                break;
-            }
-            if (n == 0) {
-                continue;
-            }
-            if (accumLen + n > accum.length) {
-                accumLen = 0;
-            }
-            System.arraycopy(readBuf, 0, accum, accumLen, n);
-            accumLen += n;
-            accumLen = consumeFrames(accum, accumLen);
-        }
-        synchronized (connLock) {
-            if (debugSocket == sock) {
-                closeDebugTcpLocked();
-            }
-        }
-    }
-
-    private void closeDebugTcpLocked() {
-        if (debugSocket != null) {
-            try {
-                debugSocket.close();
-            } catch (Throwable ignored) {
-            }
-        }
-        debugSocket = null;
-        debugOut = null;
-        debugIn = null;
-        if (debugRxThread != null) {
-            debugRxThread.interrupt();
-            debugRxThread = null;
-        }
-    }
-
-    private void parseCameraAck(String json) {
-        try {
-            long now = SystemClock.elapsedRealtime();
-            lastCamAck.seq = extractJsonInt(json, "\"seq\":", lastCamAck.seq);
-            lastCamAck.fmt = extractJsonInt(json, "\"fmt\":", lastCamAck.fmt);
-            lastCamAck.rxBytes = extractJsonInt(json, "\"rx_bytes\":", lastCamAck.rxBytes);
-            lastCamAck.decodeMs = extractJsonFloat(json, "\"decode_ms\":", lastCamAck.decodeMs);
-            lastCamAck.fps = extractJsonFloat(json, "\"fps\":", lastCamAck.fps);
-            lastCamAck.kbps = extractJsonFloat(json, "\"kbps\":", lastCamAck.kbps);
-            long sentMs = extractJsonLong(json, "\"sent_ms\":", 0L);
-            if (sentMs > 0L && now >= sentMs && (now - sentMs) < 10000L) {
-                lastCamAck.rttMs = now - sentMs;
-            }
-            lastCamAck.receivedAtMs = now;
-        } catch (Throwable ignored) {
-        }
-    }
-
-    boolean sendJsonFrame(byte type, String json, int timeoutMs) {
-        if (json == null) {
-            return false;
-        }
-        return sendRawFrame(type, json.getBytes(UTF8), timeoutMs);
-    }
-
-    boolean sendRawFrame(byte type, byte[] payload, int timeoutMs) {
-        byte[] frame = encodeFrame(type, payload);
-        return sendPreFramed(frame, frame.length, timeoutMs);
     }
 
     /**
-     * Zero-copy send of a pre-framed CHUD packet ([9B header][payload]) with zero allocation.
+     * Unidirectional fire-and-forget L2 JSON send (zero ACK, timeout >= 500ms).
+     * Only resets & closes the USB interface after MAX_CONSECUTIVE_ERRORS (5) consecutive failures,
+     * then waits REOPEN_DELAY_MS (1000ms) before automatic reopen.
      */
-    boolean sendPreFramed(byte[] frame, int totalLen, int timeoutMs) {
-        if (frame == null || totalLen < HEADER_SIZE || !ensureConnected(false)) {
+    boolean sendL2Json(byte type, String json) {
+        if (json == null) {
             return false;
         }
-        OutputStream dbgOs;
+        byte[] payload = json.getBytes(UTF8);
+        byte[] frame = encodeL2Frame(type, payload);
+        if (frame == null) {
+            return false;
+        }
+        return sendL2Bytes(frame, BULK_TIMEOUT_MS);
+    }
+
+    boolean sendL2Bytes(byte[] frame, int timeoutMs) {
+        if (frame == null || frame.length < (L2_HEADER_SIZE + L2_TRAILER_SIZE)) {
+            return false;
+        }
+        if (!ensureConnected(false)) {
+            return false;
+        }
+        int safeTimeout = Math.max(BULK_TIMEOUT_MS, timeoutMs);
         UsbDeviceConnection conn;
         UsbEndpoint outEp;
         synchronized (connLock) {
-            dbgOs = debugOut;
             conn = connection;
             outEp = epOut;
-        }
-        if (dbgOs != null) {
-            synchronized (txLock) {
-                try {
-                    dbgOs.write(frame, 0, totalLen);
-                    dbgOs.flush();
-                    return true;
-                } catch (Throwable t) {
-                    synchronized (connLock) {
-                        closeDebugTcpLocked();
-                    }
-                    statusText = "CHUD(검증) 송신 오류";
-                    return false;
-                }
-            }
         }
         if (conn == null || outEp == null) {
             return false;
         }
+
+        boolean ok = true;
+        int lastErr = 0;
         synchronized (txLock) {
             int offset = 0;
+            int totalLen = frame.length;
             while (offset < totalLen) {
                 int chunk = Math.min(CHUNK_SIZE, totalLen - offset);
                 int written;
-                if (offset == 0 && chunk == totalLen) {
-                    written = conn.bulkTransfer(outEp, frame, totalLen, timeoutMs);
-                } else {
-                    byte[] slice = new byte[chunk];
-                    System.arraycopy(frame, offset, slice, 0, chunk);
-                    written = conn.bulkTransfer(outEp, slice, chunk, timeoutMs);
+                try {
+                    if (offset == 0 && chunk == totalLen) {
+                        written = conn.bulkTransfer(outEp, frame, totalLen, safeTimeout);
+                    } else {
+                        byte[] slice = new byte[chunk];
+                        System.arraycopy(frame, offset, slice, 0, chunk);
+                        written = conn.bulkTransfer(outEp, slice, chunk, safeTimeout);
+                    }
+                } catch (Throwable t) {
+                    written = -1;
                 }
                 if (written <= 0) {
-                    Log.w(TAG, "USB bulkTransfer failed written=" + written);
-                    disconnect("USB 송신 오류 (재연결 대기)");
-                    return false;
+                    ok = false;
+                    lastErr = written;
+                    break;
                 }
                 offset += written;
             }
         }
-        touchAoaMark(false);
-        return true;
-    }
 
-    String sendMediaAndWaitAck(String json, long waitMs) {
-        synchronized (ackLock) {
-            pendingMediaAck = null;
+        if (ok) {
+            consecutiveErrors = 0;
+            totalTxCount++;
+            return true;
         }
-        if (!sendJsonFrame(TYPE_MEDIA, json, 1500)) {
-            return null;
-        }
-        long deadline = SystemClock.elapsedRealtime() + waitMs;
-        synchronized (ackLock) {
-            while (pendingMediaAck == null) {
-                long rem = deadline - SystemClock.elapsedRealtime();
-                if (rem <= 0L) {
-                    break;
-                }
-                try {
-                    ackLock.wait(rem);
-                } catch (InterruptedException ignored) {
-                    break;
-                }
+
+        int errs = consecutiveErrors + 1;
+        consecutiveErrors = errs;
+        totalTxErrors++;
+        Log.w(TAG, "USB bulkTransfer err=" + lastErr + " consecutive=" + errs + "/" + MAX_CONSECUTIVE_ERRORS);
+        if (errs >= MAX_CONSECUTIVE_ERRORS) {
+            synchronized (connLock) {
+                disconnectLocked();
+                consecutiveErrors = 0;
+                reconnectNotBeforeMs = SystemClock.elapsedRealtime() + REOPEN_DELAY_MS;
+                statusText = "연속 5회 오류 -> 해제 후 1초 뒤 재연결";
             }
-            return pendingMediaAck;
+        } else {
+            statusText = "단방향 L2 송신 오류 (" + errs + "/" + MAX_CONSECUTIVE_ERRORS + ")";
         }
-    }
-
-    boolean sendCameraFrame(int format, int width, int height, int seq, long sentElapsedMs, byte[] data, int offset, int length) {
-        byte[] payload = encodeCameraPayload(format, width, height, seq, sentElapsedMs, data, offset, length);
-        return sendRawFrame(TYPE_CAMERA, payload, 350);
+        return false;
     }
 
     void onDeviceDetached(UsbDevice dev) {
         synchronized (connLock) {
             if (activeDevice != null && (dev == null || activeDevice.getDeviceId() == dev.getDeviceId())) {
                 disconnectLocked();
+                connectedVidPid = "";
+                selectedEndpointInfo = "";
+                consecutiveErrors = 0;
+                reconnectNotBeforeMs = 0L;
                 statusText = "USB 분리됨";
             }
         }
@@ -800,58 +668,37 @@ final class HudUsbHost {
     }
 
     private void disconnectLocked() {
-        closeDebugTcpLocked();
-        if (connection != null) {
-            try {
-                if (claimedInterface != null) {
-                    connection.releaseInterface(claimedInterface);
-                }
-            } catch (Throwable ignored) {
-            }
-            try {
-                connection.close();
-            } catch (Throwable ignored) {
-            }
-        }
+        UsbDeviceConnection conn = connection;
+        UsbInterface dataIf = claimedDataIf;
+        UsbInterface ctrlIf = claimedCtrlIf;
         connection = null;
-        claimedInterface = null;
+        claimedDataIf = null;
+        claimedCtrlIf = null;
         epOut = null;
-        epIn = null;
         activeDevice = null;
-        if (rxThread != null) {
-            rxThread.interrupt();
-            rxThread = null;
+        if (conn != null) {
+            if (dataIf != null) {
+                try {
+                    conn.releaseInterface(dataIf);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (ctrlIf != null) {
+                try {
+                    conn.releaseInterface(ctrlIf);
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                conn.close();
+            } catch (Throwable ignored) {
+            }
         }
-        clearAoaMark();
     }
 
     void close() {
         closed = true;
         disconnect("종료됨");
-    }
-
-    private void touchAoaMark(boolean force) {
-        long now = SystemClock.elapsedRealtime();
-        if (!force && (now - lastMarkTouchMs) < 5000L) {
-            return;
-        }
-        lastMarkTouchMs = now;
-        try {
-            File dir = appCtx.getFilesDir();
-            dir.setExecutable(true, false);
-            File mark = new File(dir, AOA_MARK_FILE);
-            FileOutputStream fos = new FileOutputStream(mark, false);
-            try {
-                fos.write((AOA_MODEL + " " + System.currentTimeMillis() + "\n").getBytes(UTF8));
-            } finally {
-                try {
-                    fos.close();
-                } catch (Throwable ignored) {
-                }
-            }
-            mark.setReadable(true, false);
-        } catch (Throwable ignored) {
-        }
     }
 
     private void clearAoaMark() {
@@ -865,13 +712,11 @@ final class HudUsbHost {
     }
 
     /**
-     * Diagnostic USB scanner (UsbManager + /sys/bus/usb/devices) equivalent to `lsusb`.
+     * Diagnostic USB scanner dumping VID:PID, permission, and every interface/Bulk-OUT endpoint.
      */
     String inspectUsbDevices() {
-        StringBuilder sb = new StringBuilder(512);
-        sb.append("[UsbManager]\n");
-        boolean foundSamsung = false;
-        boolean foundAoa = false;
+        StringBuilder sb = new StringBuilder(768);
+        sb.append("[UsbManager 비-AOA 인터페이스 스캔]\n");
         if (usbManager == null) {
             sb.append("  UsbManager unavailable\n");
         } else {
@@ -886,17 +731,34 @@ final class HudUsbHost {
                         int pid = d.getProductId();
                         String tag = "";
                         if (vid == VID_SAMSUNG) {
-                            foundSamsung = true;
-                            tag = " [SAMSUNG 04e8]";
+                            tag = " [SAMSUNG]";
                         } else if (vid == VID_GOOGLE_AOA && pid >= PID_AOA_MIN && pid <= PID_AOA_MAX) {
-                            foundAoa = true;
-                            tag = " [AOA 18d1]";
+                            tag = " [AOA-무시됨]";
                         } else if (vid == VID_APPLE) {
-                            tag = " [APPLE]";
+                            tag = " [APPLE-무시됨]";
                         }
-                        sb.append(String.format(Locale.US, "  %s  %04x:%04x if=%d perm=%s%s\n",
-                                d.getDeviceName(), vid, pid, d.getInterfaceCount(),
+                        sb.append(String.format(Locale.US, "  %04x:%04x if=%d perm=%s%s\n",
+                                vid, pid, d.getInterfaceCount(),
                                 usbManager.hasPermission(d) ? "OK" : "NO", tag));
+                        for (int i = 0; i < d.getInterfaceCount(); i++) {
+                            UsbInterface uif = d.getInterface(i);
+                            UsbEndpoint out = findBulkOut(uif);
+                            String clsTag = "";
+                            if (uif.getInterfaceClass() == UsbConstants.USB_CLASS_CDC_DATA) {
+                                clsTag = " CDC-DATA";
+                            } else if (uif.getInterfaceClass() == UsbConstants.USB_CLASS_COMM) {
+                                clsTag = " CDC-COMM";
+                            } else if (isAdbInterface(uif)) {
+                                clsTag = " ADB(제외)";
+                            } else if (isMtpInterface(uif)) {
+                                clsTag = " MTP(제외)";
+                            } else if (isSamsungConnGadget(d, uif)) {
+                                clsTag = " CONN_GADGET(제외)";
+                            }
+                            sb.append(String.format(Locale.US, "    IF#%d cls=0x%02X sub=0x%02X proto=0x%02X%s bulkOut=%s\n",
+                                    uif.getId(), uif.getInterfaceClass(), uif.getInterfaceSubclass(), uif.getInterfaceProtocol(),
+                                    clsTag, out != null ? String.format(Locale.US, "0x%02X(%dB)", out.getAddress(), out.getMaxPacketSize()) : "-"));
+                        }
                     }
                 }
             } catch (Throwable t) {
@@ -922,12 +784,6 @@ final class HudUsbHost {
                     if (v.length() == 0) {
                         continue;
                     }
-                    if ("04e8".equalsIgnoreCase(v)) {
-                        foundSamsung = true;
-                    }
-                    if ("18d1".equalsIgnoreCase(v) && p.toLowerCase(Locale.US).startsWith("2d0")) {
-                        foundAoa = true;
-                    }
                     String mfg = readOneLine(new File(dir, "manufacturer"));
                     String prod = readOneLine(new File(dir, "product"));
                     sb.append("  ").append(dir.getName()).append("  ").append(v).append(':').append(p);
@@ -944,10 +800,9 @@ final class HudUsbHost {
         } catch (Throwable t) {
             sb.append("  sysfs err: ").append(t.getClass().getSimpleName()).append('\n');
         }
-
-        sb.append("요약: 삼성(04e8)=").append(foundSamsung ? "인식됨" : "없음")
-                .append(" · AOA(18d1)=").append(foundAoa ? "인식됨" : "없음")
-                .append(" · 상태=").append(statusText);
+        sb.append("활성: ").append(connectedVidPid.length() > 0 ? connectedVidPid : "-")
+                .append(" · EP=").append(selectedEndpointInfo.length() > 0 ? selectedEndpointInfo : "-")
+                .append(" · 연속에러=").append(consecutiveErrors).append('/').append(MAX_CONSECUTIVE_ERRORS);
         return sb.toString();
     }
 
@@ -969,66 +824,6 @@ final class HudUsbHost {
                 } catch (Throwable ignored) {
                 }
             }
-        }
-    }
-
-    private static int extractJsonInt(String json, String key, int def) {
-        int idx = json.indexOf(key);
-        if (idx < 0) return def;
-        int s = idx + key.length();
-        int e = s;
-        while (e < json.length()) {
-            char c = json.charAt(e);
-            if ((c >= '0' && c <= '9') || c == '-') {
-                e++;
-            } else {
-                break;
-            }
-        }
-        try {
-            return Integer.parseInt(json.substring(s, e));
-        } catch (Throwable ignored) {
-            return def;
-        }
-    }
-
-    private static long extractJsonLong(String json, String key, long def) {
-        int idx = json.indexOf(key);
-        if (idx < 0) return def;
-        int s = idx + key.length();
-        int e = s;
-        while (e < json.length()) {
-            char c = json.charAt(e);
-            if ((c >= '0' && c <= '9') || c == '-') {
-                e++;
-            } else {
-                break;
-            }
-        }
-        try {
-            return Long.parseLong(json.substring(s, e));
-        } catch (Throwable ignored) {
-            return def;
-        }
-    }
-
-    private static float extractJsonFloat(String json, String key, float def) {
-        int idx = json.indexOf(key);
-        if (idx < 0) return def;
-        int s = idx + key.length();
-        int e = s;
-        while (e < json.length()) {
-            char c = json.charAt(e);
-            if ((c >= '0' && c <= '9') || c == '-' || c == '.') {
-                e++;
-            } else {
-                break;
-            }
-        }
-        try {
-            return Float.parseFloat(json.substring(s, e));
-        } catch (Throwable ignored) {
-            return def;
         }
     }
 }

@@ -127,7 +127,7 @@ public class HudTestActivity extends Activity {
         liveLp.topMargin = dp(4);
         left.addView(liveTv, liveLp);
 
-        TextView confHdr = makeSectionTitle("USB AOA 직결 제어");
+        TextView confHdr = makeSectionTitle("USB 직결 제어 (비-AOA · 단방향 L2)");
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         chLp.topMargin = dp(10);
         left.addView(confHdr, chLp);
@@ -397,7 +397,7 @@ public class HudTestActivity extends Activity {
             if (cfgEnabled) {
                 HudBridgeService.start(this);
             }
-            setStatus("USB AOA 설정 저장 완료 (" + (cfgEnabled ? "ON" : "OFF") + ", " + cfgHz + "Hz)");
+            setStatus("USB 직결 설정 저장 완료 (" + (cfgEnabled ? "ON" : "OFF") + ", " + cfgHz + "Hz)");
         } else {
             setStatus("설정 저장 실패");
         }
@@ -413,9 +413,12 @@ public class HudTestActivity extends Activity {
         String gearSas = (s.gear != null && s.gear.length() > 0 ? ("기어:" + s.gear) : "기어:-")
                 + " · 조향:" + (s.sasAngle != null && s.sasAngle.length() > 0 ? s.sasAngle : "-")
                 + " · 방향지시:" + (s.turnSignal != null ? s.turnSignal : "NONE");
+        String vidPidStr = (s.usbVidPid != null && s.usbVidPid.length() > 0) ? s.usbVidPid : "미연결";
+        String epStr = (s.usbEndpointInfo != null && s.usbEndpointInfo.length() > 0) ? s.usbEndpointInfo : "미선택";
         liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF") + "  ·  " + s.hz + "Hz"
                 + "\n연결: " + (s.usbConnected ? "직결됨 (" + s.usbStatus + ")" : s.usbStatus)
-                + "\nTX: " + s.txCount + "건 (seq=" + s.seq + ", err=" + s.txErrors + ")"
+                + "\nVID:PID: " + vidPidStr + "  ·  인터페이스/EP: " + epStr
+                + "\nTX: " + s.txCount + "건 (seq=" + s.seq + ")  ·  연속 에러: " + s.usbConsecutiveErrors + "/" + HudUsbHost.MAX_CONSECUTIVE_ERRORS + " (누적 " + s.txErrors + ")"
                 + "\n속도: " + s.speedKmh + " km/h (원본 " + s.rawSpeedKmh + " / " + s.speedSource + ")  ·  소스: " + s.activeSource + "  ·  TBT: " + s.dir + " / " + s.distM + " m"
                 + "\n카메라: " + s.camLimit + " km/h / " + s.camDistM + " m" + (s.camSection ? " [구간]" : "")
                 + "\n차로: " + (laneInfo.length() > 48 ? laneInfo.substring(0, 48) + "..." : laneInfo)
