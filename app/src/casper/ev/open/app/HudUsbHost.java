@@ -49,10 +49,22 @@ final class HudUsbHost {
     static final String AOA_MARK_FILE = "hud-usb-aoa.mark";
 
     static final int VID_SAMSUNG = 0x04E8;
+    static final int VID_TELEMATICS_MODEM = 0x1D74;
     static final int VID_GOOGLE_AOA = 0x18D1;
     static final int PID_AOA_MIN = 0x2D00;
     static final int PID_AOA_MAX = 0x2D05;
     static final int VID_APPLE = 0x05AC;
+
+    // Dedicated S9 HUD pure-ACM custom serial gadget target
+    static final int TARGET_VID = 0x1D6B;
+    static final int TARGET_PID = 0x0104;
+    static final String TARGET_VID_PID = "1d6b:0104";
+    static final String TARGET_PRODUCT_NAME = "Casper-S9-HUD";
+
+    // Scan ID match gate states
+    static final int ID_MATCH_NONE = 0;
+    static final int ID_MATCH_MISMATCH = 1;
+    static final int ID_MATCH_OK = 2;
 
     // Unidirectional L2 frame protocol constants
     static final byte L2_SYNC_0 = (byte) 0xAA;
@@ -112,7 +124,12 @@ final class HudUsbHost {
     private UsbEndpoint epOut;
 
     private volatile boolean closed = false;
-    private volatile String statusText = "USB 대기 중 (비-AOA)";
+    private volatile boolean hudModeEnabled = true;
+    private volatile boolean idMatchRequired = true;
+    private volatile int idMatchState = ID_MATCH_NONE;
+    private volatile String detectedDeviceSummary = "(연결 안 됨)";
+    private volatile String connectedProductName = "";
+    private volatile String statusText = "연결 안 됨 (S9 미감지 · 1d74 차단)";
     private volatile String connectedVidPid = "";
     private volatile String selectedEndpointInfo = "";
     private volatile int consecutiveErrors = 0;
@@ -193,6 +210,9 @@ final class HudUsbHost {
     }
 
     boolean isConnected() {
+        if (!hudModeEnabled) {
+            return false;
+        }
         synchronized (connLock) {
             if (connection != null && epOut != null) {
                 return true;
@@ -223,6 +243,73 @@ final class HudUsbHost {
 
     long getTotalTxErrors() {
         return totalTxErrors;
+    }
+
+    boolean isIdMatchRequired() {
+        return idMatchRequired;
+    }
+
+    boolean isHudModeEnabled() {
+        return hudModeEnabled;
+    }
+
+    void setHudModeEnabled(boolean enabled) {
+        boolean prev = this.hudModeEnabled;
+        this.hudModeEnabled = enabled;
+        if (!enabled) {
+            synchronized (connLock) {
+                disconnectLocked();
+                connectedVidPid = "";
+                connectedProductName = "";
+                selectedEndpointInfo = "";
+                idMatchState = ID_MATCH_NONE;
+                consecutiveErrors = 0;
+                consecutiveDisconnectCycles = 0;
+                reconnectNotBeforeMs = 0L;
+                detectedDeviceSummary = "(HUD 모드 OFF)";
+                statusText = "HUD 모드 OFF (USB 필터 미적용 · 송신 중지)";
+            }
+        } else if (!prev) {
+            synchronized (connLock) {
+                reconnectNotBeforeMs = 0L;
+                consecutiveDisconnectCycles = 0;
+                if (connection == null) {
+                    detectedDeviceSummary = "(연결 안 됨)";
+                    statusText = "연결 안 됨 (S9 미감지 · 1d74 차단)";
+                }
+            }
+        }
+    }
+
+    void setIdMatchRequired(boolean required) {
+        this.idMatchRequired = required;
+        if (required) {
+            synchronized (connLock) {
+                if (connection != null && !isCurrentConnectionMatchedLocked()) {
+                    disconnectLocked();
+                    idMatchState = activeDevice != null ? ID_MATCH_MISMATCH : ID_MATCH_MISMATCH;
+                    selectedEndpointInfo = "송신 차단";
+                    statusText = "스캔 ID 불일치 - 송신 차단됨";
+                }
+            }
+        }
+    }
+
+    private boolean isCurrentConnectionMatchedLocked() {
+        return isTargetPureAcm(activeDevice)
+                && TARGET_PRODUCT_NAME.equalsIgnoreCase(connectedProductName);
+    }
+
+    int getIdMatchState() {
+        return idMatchState;
+    }
+
+    String getDetectedDeviceSummary() {
+        return detectedDeviceSummary;
+    }
+
+    String getTargetIdSummary() {
+        return TARGET_VID_PID + " · " + TARGET_PRODUCT_NAME;
     }
 
     CameraAckSnapshot getLastCameraAck() {
@@ -316,13 +403,16 @@ final class HudUsbHost {
         return false;
     }
 
-    private static boolean isIgnoredDevice(UsbDevice dev) {
+    private static boolean isBlacklistedDevice(UsbDevice dev) {
         if (dev == null) {
             return true;
         }
         int vid = dev.getVendorId();
         int pid = dev.getProductId();
-        // Never touch Apple CarPlay or Google AOA devices
+        // Hard-block Casper EV built-in telematics modem (1d74:*), Apple CarPlay, and Google AOA
+        if (vid == VID_TELEMATICS_MODEM) {
+            return true;
+        }
         if (vid == VID_APPLE) {
             return true;
         }
@@ -330,6 +420,30 @@ final class HudUsbHost {
             return true;
         }
         return false;
+    }
+
+    static boolean isTargetPureAcm(UsbDevice dev) {
+        return dev != null
+                && dev.getVendorId() == TARGET_VID
+                && dev.getProductId() == TARGET_PID;
+    }
+
+    boolean isWhitelistedS9(UsbDevice dev) {
+        if (isBlacklistedDevice(dev)) {
+            return false;
+        }
+        return isTargetPureAcm(dev) || dev.getVendorId() == VID_SAMSUNG;
+    }
+
+    boolean isAnyWhitelistedS9Attached() {
+        if (usbManager == null) {
+            return false;
+        }
+        try {
+            return findCandidateDevice() != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean isAdbInterface(UsbInterface uif) {
@@ -432,36 +546,123 @@ final class HudUsbHost {
         if (list == null || list.isEmpty()) {
             return null;
         }
+        UsbDevice pureAcmCandidate = null;
         UsbDevice samsungCandidate = null;
-        UsbDevice otherCdcCandidate = null;
         for (UsbDevice dev : list.values()) {
-            if (isIgnoredDevice(dev)) {
+            if (!isWhitelistedS9(dev)) {
                 continue;
             }
-            if (dev.getVendorId() == VID_SAMSUNG) {
+            if (isTargetPureAcm(dev)) {
+                if (pureAcmCandidate == null || selectNonAoaInterface(dev) != null) {
+                    pureAcmCandidate = dev;
+                }
+            } else if (dev.getVendorId() == VID_SAMSUNG) {
                 if (samsungCandidate == null) {
                     samsungCandidate = dev;
-                }
-                if (selectNonAoaInterface(dev) != null) {
-                    return dev;
-                }
-            } else if (otherCdcCandidate == null) {
-                InterfaceSelection sel = selectNonAoaInterface(dev);
-                if (sel != null && sel.isCdc) {
-                    otherCdcCandidate = dev;
+                } else if (selectNonAoaInterface(samsungCandidate) == null && selectNonAoaInterface(dev) != null) {
+                    samsungCandidate = dev;
                 }
             }
         }
-        return samsungCandidate != null ? samsungCandidate : otherCdcCandidate;
+        return pureAcmCandidate != null ? pureAcmCandidate : samsungCandidate;
+    }
+
+    /**
+     * API 19-safe USB ProductName resolution:
+     * 1) USB GET_DESCRIPTOR(STRING) over open UsbDeviceConnection (works on Android 4.4.2+)
+     * 2) /sys/bus/usb/devices/<node>/product matching VID:PID hex (pre-permission fallback)
+     * 3) UsbDevice.getProductName() via reflection on API 21+
+     */
+    private static String resolveProductName(UsbDevice dev, UsbDeviceConnection openConn) {
+        if (dev == null) {
+            return "";
+        }
+        if (openConn != null) {
+            try {
+                byte[] raw = openConn.getRawDescriptors();
+                if (raw != null && raw.length > 15) {
+                    int iProduct = raw[15] & 0xFF;
+                    if (iProduct > 0) {
+                        byte[] buf = new byte[256];
+                        int n = openConn.controlTransfer(0x80, 0x06, 0x0300 | iProduct, 0x0409, buf, buf.length, 300);
+                        if (n >= 4 && (buf[1] & 0xFF) == 0x03) {
+                            int strLen = Math.min(n - 2, (buf[0] & 0xFF) - 2);
+                            if (strLen > 0) {
+                                String s = new String(buf, 2, strLen, Charset.forName("UTF-16LE")).trim();
+                                if (s.length() > 0) {
+                                    return s;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        String sysProd = readProductFromSysfs(dev.getVendorId(), dev.getProductId());
+        if (sysProd.length() > 0) {
+            return sysProd;
+        }
+        if (Build.VERSION.SDK_INT >= 21) {
+            try {
+                Object v = UsbDevice.class.getMethod("getProductName").invoke(dev);
+                if (v instanceof String) {
+                    return ((String) v).trim();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return "";
+    }
+
+    private static String readProductFromSysfs(int vid, int pid) {
+        try {
+            String vHex = String.format(Locale.US, "%04x", vid);
+            String pHex = String.format(Locale.US, "%04x", pid);
+            File root = new File("/sys/bus/usb/devices");
+            File[] nodes = root.listFiles();
+            if (nodes == null) {
+                return "";
+            }
+            for (int i = 0; i < nodes.length; i++) {
+                File dir = nodes[i];
+                File vf = new File(dir, "idVendor");
+                File pf = new File(dir, "idProduct");
+                if (!vf.isFile() || !pf.isFile()) {
+                    continue;
+                }
+                String v = readOneLine(vf).toLowerCase(Locale.US);
+                String p = readOneLine(pf).toLowerCase(Locale.US);
+                if (vHex.equals(v) && pHex.equals(p)) {
+                    String prod = readOneLine(new File(dir, "product"));
+                    if (prod.length() > 0) {
+                        return prod;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private static String formatDeviceSummary(String vidPid, String productName) {
+        return vidPid + (productName != null && productName.length() > 0 ? (" · " + productName) : " · (ProductName 미확인)");
     }
 
     boolean ensureConnected(boolean forceNow) {
-        if (closed || usbManager == null) {
+        if (closed || !hudModeEnabled || usbManager == null) {
             return false;
         }
         synchronized (connLock) {
             if (connection != null && epOut != null) {
-                return true;
+                if (!idMatchRequired || isCurrentConnectionMatchedLocked()) {
+                    return true;
+                }
+                disconnectLocked();
+                idMatchState = ID_MATCH_MISMATCH;
+                selectedEndpointInfo = "송신 차단";
+                statusText = "스캔 ID 불일치 - 송신 차단됨";
+                return false;
             }
         }
         long now = SystemClock.elapsedRealtime();
@@ -483,20 +684,44 @@ final class HudUsbHost {
             return false;
         }
         if (list == null || list.isEmpty()) {
-            statusText = "USB 미연결 (장치 없음)";
+            setDisconnectedNoTarget();
             return false;
         }
 
         UsbDevice target = findCandidateDevice();
         if (target == null) {
-            statusText = "비-AOA 대상 장치 없음 (총 " + list.size() + "개)";
+            setDisconnectedNoTarget();
             return false;
         }
 
         String vidPid = String.format(Locale.US, "%04x:%04x", target.getVendorId(), target.getProductId());
+        String productName = resolveProductName(target, null);
+        String detected = formatDeviceSummary(vidPid, productName);
+        boolean pureAcm = isTargetPureAcm(target);
+
+        if (idMatchRequired) {
+            if (!pureAcm || (productName.length() > 0 && !TARGET_PRODUCT_NAME.equalsIgnoreCase(productName))) {
+                synchronized (connLock) {
+                    disconnectLocked();
+                    idMatchState = ID_MATCH_MISMATCH;
+                    connectedVidPid = vidPid;
+                    connectedProductName = productName;
+                    detectedDeviceSummary = detected;
+                    selectedEndpointInfo = "송신 차단";
+                    statusText = "스캔 ID 불일치 - 송신 차단됨";
+                }
+                return false;
+            }
+        }
+
         if (!usbManager.hasPermission(target)) {
             connectedVidPid = vidPid;
+            connectedProductName = productName;
+            detectedDeviceSummary = detected;
             selectedEndpointInfo = "권한 대기";
+            idMatchState = pureAcm && TARGET_PRODUCT_NAME.equalsIgnoreCase(productName)
+                    ? ID_MATCH_OK
+                    : ID_MATCH_NONE;
             int devId = target.getDeviceId();
             if (forceNow || devId != lastPermRequestedDeviceId) {
                 lastPermRequestedDeviceId = devId;
@@ -509,6 +734,17 @@ final class HudUsbHost {
         }
 
         return openNonAoaInterface(target);
+    }
+
+    private void setDisconnectedNoTarget() {
+        synchronized (connLock) {
+            idMatchState = ID_MATCH_NONE;
+            connectedVidPid = "";
+            connectedProductName = "";
+            selectedEndpointInfo = "";
+            detectedDeviceSummary = "(연결 안 됨)";
+            statusText = "연결 안 됨 (S9 미감지 · 1d74 차단)";
+        }
     }
 
     private boolean requestPermissionInternal(Context ctx, UsbDevice target) {
@@ -529,6 +765,9 @@ final class HudUsbHost {
     }
 
     void onPermissionResult(UsbDevice dev, boolean granted) {
+        if (!hudModeEnabled) {
+            return;
+        }
         if (granted) {
             synchronized (connLock) {
                 reconnectNotBeforeMs = 0L;
@@ -541,13 +780,28 @@ final class HudUsbHost {
     }
 
     String requestPermissionForCandidate(Context ctx) {
+        if (!hudModeEnabled) {
+            return "HUD 모드 OFF — 관리자모드에서 HUD 모드를 먼저 켜세요";
+        }
         if (usbManager == null) {
             return "UsbManager 없음";
         }
         try {
             UsbDevice target = findCandidateDevice();
             if (target == null) {
-                return "비-AOA 대상 USB 장치(삼성 04e8 / CDC-ACM) 없음";
+                setDisconnectedNoTarget();
+                return "화이트리스트 S9 장치 없음 (1d74 내장 모뎀 차단됨)";
+            }
+            String vidPid = String.format(Locale.US, "%04x:%04x", target.getVendorId(), target.getProductId());
+            if (idMatchRequired && !isTargetPureAcm(target)) {
+                String prod = resolveProductName(target, null);
+                idMatchState = ID_MATCH_MISMATCH;
+                connectedVidPid = vidPid;
+                connectedProductName = prod;
+                detectedDeviceSummary = formatDeviceSummary(vidPid, prod);
+                selectedEndpointInfo = "송신 차단";
+                statusText = "스캔 ID 불일치 - 송신 차단됨";
+                return "스캔 ID 불일치 (" + vidPid + ") — S9을 ACM(1d6b:0104) 모드로 전환하세요";
             }
             if (usbManager.hasPermission(target)) {
                 boolean ok = ensureConnected(true);
@@ -576,10 +830,27 @@ final class HudUsbHost {
         UsbDeviceConnection conn = null;
         boolean ctrlClaimed = false;
         boolean dataClaimed = false;
+        String wireProd = "";
         try {
             conn = usbManager.openDevice(dev);
             if (conn == null) {
                 statusText = "USB openDevice 실패 (" + vidPid + ")";
+                return false;
+            }
+            wireProd = resolveProductName(dev, conn);
+            boolean matched = isTargetPureAcm(dev) && TARGET_PRODUCT_NAME.equalsIgnoreCase(wireProd);
+            if (idMatchRequired && !matched) {
+                conn.close();
+                synchronized (connLock) {
+                    disconnectLocked();
+                    idMatchState = ID_MATCH_MISMATCH;
+                    connectedVidPid = vidPid;
+                    connectedProductName = wireProd;
+                    detectedDeviceSummary = formatDeviceSummary(vidPid, wireProd);
+                    selectedEndpointInfo = "송신 차단";
+                    statusText = "스캔 ID 불일치 - 송신 차단됨";
+                }
+                Log.w(TAG, "Blocked mismatched USB device: " + vidPid + " product=" + wireProd);
                 return false;
             }
             if (sel.ctrlIf != null) {
@@ -631,6 +902,8 @@ final class HudUsbHost {
                 sel.outEp.getAddress(),
                 sel.outEp.getMaxPacketSize());
 
+        boolean finalMatched = isTargetPureAcm(dev) && TARGET_PRODUCT_NAME.equalsIgnoreCase(wireProd);
+        String detected = formatDeviceSummary(vidPid, wireProd);
         synchronized (connLock) {
             disconnectLocked();
             activeDevice = dev;
@@ -639,12 +912,17 @@ final class HudUsbHost {
             claimedCtrlIf = ctrlClaimed ? sel.ctrlIf : null;
             epOut = sel.outEp;
             connectedVidPid = vidPid;
+            connectedProductName = wireProd;
+            detectedDeviceSummary = detected;
+            idMatchState = finalMatched ? ID_MATCH_OK : ID_MATCH_MISMATCH;
             selectedEndpointInfo = epDesc;
             consecutiveErrors = 0;
             reconnectNotBeforeMs = 0L;
-            statusText = "단방향 L2 직결 (" + vidPid + ")";
+            statusText = finalMatched
+                    ? ("ID 일치 확인 (" + vidPid + " · " + wireProd + ")")
+                    : ("단방향 L2 직결 (" + vidPid + " · ID게이트 OFF)");
         }
-        Log.i(TAG, "Opened non-AOA USB " + vidPid + " " + epDesc);
+        Log.i(TAG, "Opened non-AOA USB " + detected + " " + epDesc + " matched=" + finalMatched);
         return true;
     }
 
@@ -681,7 +959,7 @@ final class HudUsbHost {
     }
 
     boolean sendL2Bytes(byte[] frame, int timeoutMs) {
-        if (frame == null || frame.length < (L2_HEADER_SIZE + L2_TRAILER_SIZE)) {
+        if (!hudModeEnabled || frame == null || frame.length < (L2_HEADER_SIZE + L2_TRAILER_SIZE)) {
             return false;
         }
         boolean hasRealConn;
@@ -692,6 +970,9 @@ final class HudUsbHost {
             return emitEmuBridgeFrame(frame);
         }
         if (!ensureConnected(false)) {
+            return false;
+        }
+        if (idMatchRequired && idMatchState != ID_MATCH_OK) {
             return false;
         }
         int safeTimeout = Math.max(BULK_TIMEOUT_MS, timeoutMs);
@@ -776,12 +1057,15 @@ final class HudUsbHost {
             }
             if (activeDevice != null && (dev == null || activeDevice.getDeviceId() == dev.getDeviceId())) {
                 disconnectLocked();
+                idMatchState = ID_MATCH_NONE;
                 connectedVidPid = "";
+                connectedProductName = "";
+                detectedDeviceSummary = "(연결 안 됨)";
                 selectedEndpointInfo = "";
                 consecutiveErrors = 0;
                 consecutiveDisconnectCycles = 0;
                 reconnectNotBeforeMs = 0L;
-                statusText = "USB 분리됨";
+                statusText = "연결 안 됨 (USB 분리됨)";
             }
         }
     }
@@ -839,53 +1123,87 @@ final class HudUsbHost {
         }
     }
 
+    private static String usbClassLabel(int cls) {
+        switch (cls) {
+            case UsbConstants.USB_CLASS_COMM:
+                return "CDC-COMM";
+            case UsbConstants.USB_CLASS_CDC_DATA:
+                return "CDC-DATA";
+            case UsbConstants.USB_CLASS_STILL_IMAGE:
+                return "MTP/IMAGE";
+            case UsbConstants.USB_CLASS_MASS_STORAGE:
+                return "STORAGE";
+            case UsbConstants.USB_CLASS_HUB:
+                return "HUB";
+            case UsbConstants.USB_CLASS_VENDOR_SPEC:
+                return "VENDOR";
+            default:
+                return "CLS";
+        }
+    }
+
     /**
-     * Diagnostic USB scanner dumping VID:PID, permission, and every interface/Bulk-OUT endpoint.
+     * Diagnostic USB scanner dumping VID:PID, ProductName, Interface Class, and ID-match comparison.
      */
     String inspectUsbDevices() {
-        StringBuilder sb = new StringBuilder(768);
-        sb.append("[UsbManager 비-AOA 인터페이스 스캔]\n");
+        boolean modeOn = hudModeEnabled;
+        StringBuilder sb = new StringBuilder(1024);
+        sb.append(modeOn
+                ? "[UsbManager 전체 USB 장치 스캔]\n"
+                : "[UsbManager 전체 USB 장치 스캔 (HUD 모드 OFF · 필터 미적용)]\n");
         if (usbManager == null) {
             sb.append("  UsbManager unavailable\n");
         } else {
             try {
                 HashMap<String, UsbDevice> map = usbManager.getDeviceList();
                 if (map == null || map.isEmpty()) {
-                    sb.append("  (장치 없음)\n");
+                    sb.append("  (연결된 USB 장치 없음)\n");
                 } else {
                     for (Map.Entry<String, UsbDevice> e : map.entrySet()) {
                         UsbDevice d = e.getValue();
                         int vid = d.getVendorId();
                         int pid = d.getProductId();
+                        String prod = resolveProductName(d, null);
                         String tag = "";
-                        if (vid == VID_SAMSUNG) {
-                            tag = " [SAMSUNG]";
-                        } else if (vid == VID_GOOGLE_AOA && pid >= PID_AOA_MIN && pid <= PID_AOA_MAX) {
-                            tag = " [AOA-무시됨]";
-                        } else if (vid == VID_APPLE) {
-                            tag = " [APPLE-무시됨]";
+                        if (modeOn) {
+                            if (vid == VID_TELEMATICS_MODEM) {
+                                tag = " [내장모뎀-1d74-차단]";
+                            } else if (isTargetPureAcm(d) && TARGET_PRODUCT_NAME.equalsIgnoreCase(prod)) {
+                                tag = " [S9-HUD 일치]";
+                            } else if (isTargetPureAcm(d)) {
+                                tag = prod.length() == 0 ? " [1d6b:0104 · Product권한확인]" : " [1d6b:0104-이름불일치]";
+                            } else if (vid == VID_SAMSUNG) {
+                                tag = " [SAMSUNG-비일치]";
+                            } else if (vid == VID_GOOGLE_AOA && pid >= PID_AOA_MIN && pid <= PID_AOA_MAX) {
+                                tag = " [AOA-차단]";
+                            } else if (vid == VID_APPLE) {
+                                tag = " [APPLE-차단]";
+                            } else {
+                                tag = " [미등록-차단]";
+                            }
                         }
-                        sb.append(String.format(Locale.US, "  %04x:%04x if=%d perm=%s%s\n",
-                                vid, pid, d.getInterfaceCount(),
+                        sb.append(String.format(Locale.US, "  %04x:%04x prod=\"%s\" if=%d perm=%s%s\n",
+                                vid, pid, prod.length() > 0 ? prod : "(미확인)",
+                                d.getInterfaceCount(),
                                 usbManager.hasPermission(d) ? "OK" : "NO", tag));
                         for (int i = 0; i < d.getInterfaceCount(); i++) {
                             UsbInterface uif = d.getInterface(i);
                             UsbEndpoint out = findBulkOut(uif);
-                            String clsTag = "";
-                            if (uif.getInterfaceClass() == UsbConstants.USB_CLASS_CDC_DATA) {
-                                clsTag = " CDC-DATA";
-                            } else if (uif.getInterfaceClass() == UsbConstants.USB_CLASS_COMM) {
-                                clsTag = " CDC-COMM";
-                            } else if (isAdbInterface(uif)) {
-                                clsTag = " ADB(제외)";
-                            } else if (isMtpInterface(uif)) {
-                                clsTag = " MTP(제외)";
-                            } else if (isSamsungConnGadget(d, uif)) {
-                                clsTag = " CONN_GADGET(제외)";
+                            int cls = uif.getInterfaceClass();
+                            String clsTag = " " + usbClassLabel(cls);
+                            if (modeOn) {
+                                if (isAdbInterface(uif)) {
+                                    clsTag += "/ADB(제외)";
+                                } else if (isMtpInterface(uif)) {
+                                    clsTag += "/MTP(제외)";
+                                } else if (isSamsungConnGadget(d, uif)) {
+                                    clsTag += "/CONN_GADGET(제외)";
+                                }
                             }
-                            sb.append(String.format(Locale.US, "    IF#%d cls=0x%02X sub=0x%02X proto=0x%02X%s bulkOut=%s\n",
-                                    uif.getId(), uif.getInterfaceClass(), uif.getInterfaceSubclass(), uif.getInterfaceProtocol(),
-                                    clsTag, out != null ? String.format(Locale.US, "0x%02X(%dB)", out.getAddress(), out.getMaxPacketSize()) : "-"));
+                            sb.append(String.format(Locale.US, "    IF#%d cls=0x%02X(%s) sub=0x%02X proto=0x%02X bulkOut=%s\n",
+                                    uif.getId(), cls, clsTag.trim(),
+                                    uif.getInterfaceSubclass(), uif.getInterfaceProtocol(),
+                                    out != null ? String.format(Locale.US, "0x%02X(%dB)", out.getAddress(), out.getMaxPacketSize()) : "-"));
                         }
                     }
                 }
@@ -914,9 +1232,14 @@ final class HudUsbHost {
                     }
                     String mfg = readOneLine(new File(dir, "manufacturer"));
                     String prod = readOneLine(new File(dir, "product"));
+                    String ser = readOneLine(new File(dir, "serial"));
                     sb.append("  ").append(dir.getName()).append("  ").append(v).append(':').append(p);
-                    if (mfg.length() > 0 || prod.length() > 0) {
-                        sb.append(" (").append(mfg).append(' ').append(prod).append(')');
+                    if (mfg.length() > 0 || prod.length() > 0 || ser.length() > 0) {
+                        sb.append(" (").append(mfg).append(' ').append(prod);
+                        if (ser.length() > 0) {
+                            sb.append(" sn=").append(ser);
+                        }
+                        sb.append(')');
                     }
                     sb.append('\n');
                     count++;
@@ -928,9 +1251,23 @@ final class HudUsbHost {
         } catch (Throwable t) {
             sb.append("  sysfs err: ").append(t.getClass().getSimpleName()).append('\n');
         }
-        sb.append("활성: ").append(connectedVidPid.length() > 0 ? connectedVidPid : "-")
-                .append(" · EP=").append(selectedEndpointInfo.length() > 0 ? selectedEndpointInfo : "-")
-                .append(" · 연속에러=").append(consecutiveErrors).append('/').append(MAX_CONSECUTIVE_ERRORS);
+        if (!modeOn) {
+            sb.append("HUD 모드: OFF (USB 화이트/블랙리스트 미적용 · 송신 비활성)");
+            return sb.toString();
+        }
+        String verdict;
+        if (idMatchState == ID_MATCH_OK) {
+            verdict = "일치(Matched)";
+        } else if (idMatchState == ID_MATCH_MISMATCH) {
+            verdict = "스캔 ID 불일치 - 송신 차단됨";
+        } else {
+            verdict = "연결 안 됨";
+        }
+        sb.append("목표 ID: ").append(getTargetIdSummary()).append('\n');
+        sb.append("감지 ID: ").append(detectedDeviceSummary).append('\n');
+        sb.append("게이트: ").append(idMatchRequired ? "ON" : "OFF")
+                .append(" · 판정: ").append(verdict)
+                .append(" · EP=").append(selectedEndpointInfo.length() > 0 ? selectedEndpointInfo : "-");
         return sb.toString();
     }
 

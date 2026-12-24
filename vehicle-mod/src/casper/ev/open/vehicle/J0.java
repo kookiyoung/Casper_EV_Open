@@ -26,11 +26,15 @@ final class J0 {
     static Method e;
     static FileOutputStream f;
     static long g;
-    static final String[] d = {"updateNavigation", "updateTP", "updateNaviWarnDist", "requestBTClearTP", "updateLaneInfo"};
+    static final String[] d = {"updateNavigation", "updateTP", "updateTBTSubInfo", "updateNaviWarnDist", "requestBTClearTP", "updateLaneInfo"};
     static final Map<Integer, String> h = new HashMap();
     static volatile String hudTbtDir = "NONE";
     static volatile int hudTbtDistM = 0;
     static volatile long hudTbtMs = 0L;
+    static volatile String hudNextDir = "NONE";
+    static volatile int hudNextDistM = 0;
+    static volatile String hudThirdDir = "NONE";
+    static volatile int hudThirdDistM = 0;
     static volatile int hudCamDistM = 0;
     static volatile int hudCamLimit = 0;
     static volatile boolean hudCamSection = false;
@@ -392,10 +396,18 @@ final class J0 {
             hudTbtDir = "NONE";
             hudTbtDistM = 0;
             hudTbtMs = 0L;
+            hudNextDir = "NONE";
+            hudNextDistM = 0;
+            hudThirdDir = "NONE";
+            hudThirdDistM = 0;
             hudLanesJson = "";
             hudLanesMs = 0L;
         } else if (methodName.startsWith("updateLaneInfo")) {
             captureLaneInfo(args);
+        } else if (methodName.startsWith("updateTPTurnList")) {
+            captureTurnList(args);
+        } else if (methodName.startsWith("updateTBTSubInfo2C")) {
+            captureSubInfo2C(args);
         } else if (methodName.startsWith("updateNavigation") || methodName.startsWith("updateTP")) {
             captureNavTbt(methodName, args);
         }
@@ -525,6 +537,10 @@ final class J0 {
             hudTbtDir = "NONE";
             hudTbtDistM = 0;
             hudTbtMs = 0L;
+            hudNextDir = "NONE";
+            hudNextDistM = 0;
+            hudThirdDir = "NONE";
+            hudThirdDistM = 0;
             return;
         }
         hudTbtDir = mapped;
@@ -593,6 +609,113 @@ final class J0 {
         hudCamMs = SystemClock.elapsedRealtime();
     }
 
+    static void captureTurnList(Object[] args) {
+        if (args == null || args.length == 0 || args[0] == null) {
+            return;
+        }
+        if (args[0] instanceof byte[]) {
+            byte[] b = (byte[]) args[0];
+            if (b.length >= 2 && b[0] == (byte) 0xF2) {
+                int cnt = b[1] & 0xFF;
+                if (cnt <= 1) {
+                    hudNextDir = "NONE";
+                    hudThirdDir = "NONE";
+                } else {
+                    String n = (b.length >= 4) ? mapClusterDisplayType(b[3] & 0xFF) : null;
+                    hudNextDir = n != null ? n : "NONE";
+                    if (cnt >= 3 && b.length >= 5) {
+                        String t = mapClusterDisplayType(b[4] & 0xFF);
+                        hudThirdDir = t != null ? t : "NONE";
+                    } else {
+                        hudThirdDir = "NONE";
+                    }
+                }
+            }
+            return;
+        }
+        if (args[0].getClass().isArray()) {
+            int len = Array.getLength(args[0]);
+            if (len >= 1) {
+                Object o0 = Array.get(args[0], 0);
+                String d0 = extractTurnObjDir(o0);
+                hudNextDir = d0 != null ? d0 : "NONE";
+                int m0 = extractTurnObjDistM(o0);
+                if (m0 >= 0) {
+                    hudNextDistM = m0;
+                }
+            } else {
+                hudNextDir = "NONE";
+                hudNextDistM = 0;
+            }
+            if (len >= 2) {
+                Object o1 = Array.get(args[0], 1);
+                String d1 = extractTurnObjDir(o1);
+                hudThirdDir = d1 != null ? d1 : "NONE";
+                int m1 = extractTurnObjDistM(o1);
+                if (m1 >= 0) {
+                    hudThirdDistM = m1;
+                }
+            } else {
+                hudThirdDir = "NONE";
+                hudThirdDistM = 0;
+            }
+        }
+    }
+
+    private static String extractTurnObjDir(Object obj) {
+        if (obj == null) {
+            return null;
+        }
+        Object tObj = readNamedField(obj, new String[]{"displaytype", "tbttype", "type"});
+        if (tObj instanceof Number) {
+            return mapClusterDisplayType(((Number) tObj).intValue());
+        }
+        return null;
+    }
+
+    private static int extractTurnObjDistM(Object obj) {
+        if (obj == null) {
+            return -1;
+        }
+        Object dObj = readNamedField(obj, new String[]{"distance", "dist"});
+        if (!(dObj instanceof Number)) {
+            return -1;
+        }
+        double distVal = ((Number) dObj).doubleValue();
+        int unitVal = 0;
+        Object uObj = readNamedField(obj, new String[]{"distunit", "unit"});
+        if (uObj instanceof Number) {
+            unitVal = ((Number) uObj).intValue();
+        }
+        return distVal >= 0.0 ? convertDistToMeters(distVal, unitVal) : -1;
+    }
+
+    static void captureSubInfo2C(Object[] args) {
+        if (args == null || args.length < 9) {
+            return;
+        }
+        if (args[3] instanceof Number && args[4] instanceof Number && args[5] instanceof Number) {
+            int u2 = ((Number) args[3]).intValue();
+            int t2 = ((Number) args[4]).intValue();
+            int i2 = ((Number) args[5]).intValue();
+            if (i2 != 65535 && u2 >= 0 && u2 <= 4) {
+                hudNextDistM = convertDistToMeters(i2 + (t2 / 10.0), u2);
+            } else {
+                hudNextDistM = 0;
+            }
+        }
+        if (args[6] instanceof Number && args[7] instanceof Number && args[8] instanceof Number) {
+            int u3 = ((Number) args[6]).intValue();
+            int t3 = ((Number) args[7]).intValue();
+            int i3 = ((Number) args[8]).intValue();
+            if (i3 != 65535 && u3 >= 0 && u3 <= 4) {
+                hudThirdDistM = convertDistToMeters(i3 + (t3 / 10.0), u3);
+            } else {
+                hudThirdDistM = 0;
+            }
+        }
+    }
+
     static void appendHudKv(StringBuilder sb) {
         long now = SystemClock.elapsedRealtime();
         long tbtMs = hudTbtMs;
@@ -601,6 +724,10 @@ final class J0 {
         String lanes = hudLanesJson;
         sb.append("tbtDir=").append(hudTbtDir != null ? hudTbtDir : "NONE").append('\n');
         sb.append("tbtDistM=").append(hudTbtDistM).append('\n');
+        sb.append("nextDir=").append(hudNextDir != null ? hudNextDir : "NONE").append('\n');
+        sb.append("nextDistM=").append(hudNextDistM).append('\n');
+        sb.append("thirdDir=").append(hudThirdDir != null ? hudThirdDir : "NONE").append('\n');
+        sb.append("thirdDistM=").append(hudThirdDistM).append('\n');
         sb.append("tbtAgeMs=").append(tbtMs > 0L ? Math.max(0L, now - tbtMs) : -1L).append('\n');
         sb.append("camDistM=").append(hudCamDistM).append('\n');
         sb.append("camLimit=").append(hudCamLimit).append('\n');

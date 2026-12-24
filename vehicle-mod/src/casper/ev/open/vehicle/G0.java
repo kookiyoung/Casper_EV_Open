@@ -1,9 +1,11 @@
 package casper.ev.open.vehicle;
 
 import android.bluetooth.BluetoothAdapter;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -107,6 +109,56 @@ final class G0 {
         ContentResolver contentResolver = context.getContentResolver();
         f = new H0(Settings.System.getInt(contentResolver, "androidauto_ss_osd", -1));
         contentResolver.registerContentObserver(Settings.System.getUriFor("androidauto_ss_osd"), false, new C0(g, contentResolver, new B0()));
+        try {
+            context.registerReceiver(new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    try {
+                        java.io.File flag = new java.io.File("/data/data/casper.ev.open.app/files/hud-mode.flag");
+                        if (flag.canRead()) {
+                            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(flag));
+                            try {
+                                String line = br.readLine();
+                                if (line != null && line.trim().startsWith("0")) {
+                                    if (Entry.t != null) {
+                                        Entry.t.log("vehicle: HUD AA reconnect skipped (HUD mode OFF)");
+                                    }
+                                    return;
+                                }
+                            } finally {
+                                br.close();
+                            }
+                        }
+                        if ("1".equals(C0022l.b("sys.evl.aa"))) {
+                            if (Entry.t != null) {
+                                Entry.t.log("vehicle: HUD AA reconnect skipped (already connected)");
+                            }
+                            return;
+                        }
+                        String btAddr = intent != null ? intent.getStringExtra("bt_addr") : null;
+                        if (btAddr == null || btAddr.length() < 17) {
+                            btAddr = C0022l.b("persist.sys.evl.aaaddr");
+                        }
+                        if (btAddr != null && btAddr.length() >= 17) {
+                            if (Entry.t != null) {
+                                Entry.t.log("vehicle: HUD requested wireless AA reconnect to " + btAddr);
+                            }
+                            g.post(new F0(btAddr));
+                        } else if (Entry.t != null) {
+                            Entry.t.log("vehicle: HUD AA reconnect skipped (no saved BT MAC)");
+                        }
+                    } catch (Throwable th) {
+                        if (Entry.t != null) {
+                            Entry.t.error("vehicle: HUD AA reconnect", th);
+                        }
+                    }
+                }
+            }, new IntentFilter("casper.ev.open.app.HUD_RECONNECT_WIRELESS_AA"));
+        } catch (Throwable th) {
+            if (Entry.t != null) {
+                Entry.t.error("vehicle: register HUD AA reconnect receiver", th);
+            }
+        }
     }
 
     static void e() {

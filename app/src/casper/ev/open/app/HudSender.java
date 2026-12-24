@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 final class HudSender {
 
     static final String CONF_NAME = "hud.conf";
+    static final String HUD_MODE_FLAG_NAME = "hud-mode.flag";
     static final int CURRENT_CONF_VER = 2;
     static final int DEFAULT_HZ = 20;
     static final int MIN_HZ = 10;
@@ -46,12 +47,16 @@ final class HudSender {
     static final class Config {
         volatile boolean enabled = true;
         volatile int hz = DEFAULT_HZ;
+        volatile boolean idMatchRequired = true;
+        volatile boolean aaAutoReconnect = true;
         volatile int confVer = CURRENT_CONF_VER;
 
         Config copy() {
             Config c = new Config();
             c.enabled = this.enabled;
             c.hz = this.hz;
+            c.idMatchRequired = this.idMatchRequired;
+            c.aaAutoReconnect = this.aaAutoReconnect;
             c.confVer = this.confVer;
             return c;
         }
@@ -99,6 +104,31 @@ final class HudSender {
         this.appCtx = ctx.getApplicationContext();
         this.usbHost = new HudUsbHost(this.appCtx);
         loadConfig(true);
+        this.usbHost.setHudModeEnabled(config.enabled);
+        this.usbHost.setIdMatchRequired(config.idMatchRequired);
+        writeHudModeFlag(config.enabled);
+    }
+
+    private void writeHudModeFlag(boolean enabled) {
+        try {
+            File dir = appCtx.getFilesDir();
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            File flag = new File(dir, HUD_MODE_FLAG_NAME);
+            FileOutputStream fos = new FileOutputStream(flag);
+            try {
+                fos.write((enabled ? "1\n" : "0\n").getBytes(UTF8));
+                fos.flush();
+            } finally {
+                try {
+                    fos.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            flag.setReadable(true, false);
+        } catch (Throwable ignored) {
+        }
     }
 
     HudUsbHost getUsbHost() {
@@ -180,6 +210,8 @@ final class HudSender {
             lastConfModified = mod;
             boolean enabled = true;
             int hz = DEFAULT_HZ;
+            boolean idMatchRequired = true;
+            boolean aaAutoReconnect = true;
             int confVer = 0;
             BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), UTF8));
             try {
@@ -199,6 +231,10 @@ final class HudSender {
                         enabled = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
                     } else if ("hz".equals(k)) {
                         hz = parseIntRange(v, DEFAULT_HZ, MIN_HZ, MAX_HZ);
+                    } else if ("id_match_gate".equals(k)) {
+                        idMatchRequired = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
+                    } else if ("aa_auto_reconnect".equals(k)) {
+                        aaAutoReconnect = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
                     } else if ("conf_ver".equals(k)) {
                         confVer = parseIntRange(v, 0, 0, 999);
                     }
@@ -216,21 +252,37 @@ final class HudSender {
                 }
                 config.enabled = enabled;
                 config.hz = hz;
+                config.idMatchRequired = idMatchRequired;
+                config.aaAutoReconnect = aaAutoReconnect;
                 config.confVer = CURRENT_CONF_VER;
-                saveConfig(enabled, hz);
+                usbHost.setHudModeEnabled(enabled);
+                usbHost.setIdMatchRequired(idMatchRequired);
+                writeHudModeFlag(enabled);
+                saveConfig(enabled, hz, idMatchRequired, aaAutoReconnect);
                 return;
             }
             config.enabled = enabled;
             config.hz = hz;
+            config.idMatchRequired = idMatchRequired;
+            config.aaAutoReconnect = aaAutoReconnect;
             config.confVer = confVer;
+            usbHost.setHudModeEnabled(enabled);
+            usbHost.setIdMatchRequired(idMatchRequired);
+            writeHudModeFlag(enabled);
         } catch (Throwable ignored) {
         }
     }
 
     boolean saveConfig(boolean enabled, int hz) {
+        return saveConfig(enabled, hz, config.idMatchRequired, config.aaAutoReconnect);
+    }
+
+    boolean saveConfig(boolean enabled, int hz, boolean idMatchRequired, boolean aaAutoReconnect) {
         int safeHz = Math.max(MIN_HZ, Math.min(MAX_HZ, hz));
         String content = "enabled=" + (enabled ? "1" : "0") + "\n"
                 + "hz=" + safeHz + "\n"
+                + "id_match_gate=" + (idMatchRequired ? "1" : "0") + "\n"
+                + "aa_auto_reconnect=" + (aaAutoReconnect ? "1" : "0") + "\n"
                 + "conf_ver=" + CURRENT_CONF_VER + "\n";
 
         try {
@@ -267,7 +319,12 @@ final class HudSender {
             lastConfCheckMs = SystemClock.elapsedRealtime();
             config.enabled = enabled;
             config.hz = safeHz;
+            config.idMatchRequired = idMatchRequired;
+            config.aaAutoReconnect = aaAutoReconnect;
             config.confVer = CURRENT_CONF_VER;
+            usbHost.setHudModeEnabled(enabled);
+            usbHost.setIdMatchRequired(idMatchRequired);
+            writeHudModeFlag(enabled);
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -309,6 +366,14 @@ final class HudSender {
     static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
                                      int camLimit, int camDistM, boolean camSection, String lanesJson,
                                      String turnSignal, boolean bcwLeft, boolean bcwRight) {
+        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                turnSignal, bcwLeft, bcwRight, "NONE", 0, "NONE", 0);
+    }
+
+    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
+                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
+                                     String turnSignal, boolean bcwLeft, boolean bcwRight,
+                                     String nextDir, int nextDistM, String thirdDir, int thirdDistM) {
         int spd = Math.max(0, Math.min(399, speedKmh));
         String safeDir = (dir != null && dir.length() > 0) ? dir : "NONE";
         String safeTurn = (turnSignal != null && turnSignal.length() > 0) ? turnSignal : "NONE";
@@ -316,7 +381,7 @@ final class HudSender {
         int safeCamLimit = Math.max(0, camLimit);
         int safeCamDist = Math.max(0, camDistM);
 
-        StringBuilder sb = new StringBuilder(256);
+        StringBuilder sb = new StringBuilder(320);
         sb.append("{\"type\":\"telemetry\",\"seq\":").append(seqVal)
                 .append(",\"speed_kmh\":").append(spd)
                 .append(",\"dir\":\"").append(escapeJson(safeDir)).append("\"")
@@ -327,6 +392,14 @@ final class HudSender {
                 .append(",\"turn_signal\":\"").append(escapeJson(safeTurn)).append("\"")
                 .append(",\"bcw_left\":").append(bcwLeft)
                 .append(",\"bcw_right\":").append(bcwRight);
+        if (nextDir != null && nextDir.length() > 0 && !"NONE".equals(nextDir)) {
+            sb.append(",\"next_dir\":\"").append(escapeJson(nextDir)).append("\"")
+                    .append(",\"next_dist_m\":").append(Math.max(0, nextDistM));
+        }
+        if (thirdDir != null && thirdDir.length() > 0 && !"NONE".equals(thirdDir)) {
+            sb.append(",\"third_dir\":\"").append(escapeJson(thirdDir)).append("\"")
+                    .append(",\"third_dist_m\":").append(Math.max(0, thirdDistM));
+        }
         if (lanesJson != null && lanesJson.length() > 2 && lanesJson.charAt(0) == '[') {
             sb.append(",\"lanes\":").append(lanesJson);
         }
@@ -377,13 +450,21 @@ final class HudSender {
     boolean sendTelemetry(int speedKmh, String dir, int distM,
                           int camLimit, int camDistM, boolean camSection, String lanesJson,
                           String turnSignal, boolean bcwLeft, boolean bcwRight) {
+        return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                turnSignal, bcwLeft, bcwRight, "NONE", 0, "NONE", 0);
+    }
+
+    boolean sendTelemetry(int speedKmh, String dir, int distM,
+                          int camLimit, int camDistM, boolean camSection, String lanesJson,
+                          String turnSignal, boolean bcwLeft, boolean bcwRight,
+                          String nextDir, int nextDistM, String thirdDir, int thirdDistM) {
         loadConfig(false);
         if (!config.enabled || closed) {
             return false;
         }
         long s = seq.incrementAndGet();
         String json = buildTelemetryJson(s, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight);
+                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM);
         if (usbHost.sendL2Json(HudUsbHost.L2_TYPE_HUD_JSON, json)) {
             txCount.incrementAndGet();
             return true;

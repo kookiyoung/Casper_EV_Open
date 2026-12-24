@@ -39,8 +39,12 @@ public final class Wireless extends ModEntry {
     static final String[] NAVI_TBT = {"update_tbt_info", "update_tbt_sub_info", "update_tbt_sub_info_b", "update_tbt_sub_info2", "update_tbt_sub_info2_b", "update_tbt_sub_info_2c", "update_remain_dis", "update_tp_crossroad_name", "update_tp_destination_name", "update_tp_turn_list", "update_tp_turn_list_new", "update_tp_lane_info", "update_lane_info"};
     static final ThreadLocal<Boolean> REPLAYING = new ThreadLocal<>();
     static final String USB_CARPLAY = "android.hardware.usb.action.CARPLAY_DEVICE_ATTACHED";
+    static final int USB_CLASS_COMM = 2;
     static final int USB_CLASS_HUB = 9;
     static final int USB_CLASS_MASS_STORAGE = 8;
+    static final int USB_CLASS_CDC_DATA = 10;
+    static final int S9_HUD_VID = 0x1D6B;
+    static final int S9_HUD_PID = 0x0104;
     static final String USB_DIGITAL_AUDIO = "android.hardware.usb.action.DIGITAL_AUDIO_DEVICE_ATTACHED";
     static volatile int btComponent;
     static volatile String btSerial;
@@ -448,14 +452,55 @@ public final class Wireless extends ModEntry {
         modContext.log("USB drive hook in " + loadedApp.processName);
     }
 
+    static boolean isHudModeEnabled() {
+        java.io.BufferedReader br = null;
+        try {
+            java.io.File flag = new java.io.File("/data/data/casper.ev.open.app/files/hud-mode.flag");
+            if (!flag.canRead()) {
+                return true;
+            }
+            br = new java.io.BufferedReader(new java.io.FileReader(flag));
+            String line = br.readLine();
+            if (line != null && line.trim().startsWith("0")) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (br != null) {
+                try {
+                    br.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return true;
+    }
+
     static boolean notPhone(UsbDevice usbDevice) {
-        if (usbDevice == null || usbDevice.getInterfaceCount() == 0) {
+        if (usbDevice == null) {
+            return false;
+        }
+        boolean hudOn = isHudModeEnabled();
+        // When HUD mode is ON, block dedicated Casper-S9-HUD pure ACM serial gadget from launching wired AA
+        if (hudOn && usbDevice.getVendorId() == S9_HUD_VID && usbDevice.getProductId() == S9_HUD_PID) {
+            return true;
+        }
+        if (usbDevice.getInterfaceCount() == 0) {
             return false;
         }
         for (int i = 0; i < usbDevice.getInterfaceCount(); i++) {
             int interfaceClass = usbDevice.getInterface(i).getInterfaceClass();
-            if (interfaceClass != USB_CLASS_MASS_STORAGE && interfaceClass != USB_CLASS_HUB) {
-                return false;
+            if (hudOn) {
+                if (interfaceClass != USB_CLASS_MASS_STORAGE
+                        && interfaceClass != USB_CLASS_HUB
+                        && interfaceClass != USB_CLASS_COMM
+                        && interfaceClass != USB_CLASS_CDC_DATA) {
+                    return false;
+                }
+            } else {
+                if (interfaceClass != USB_CLASS_MASS_STORAGE && interfaceClass != USB_CLASS_HUB) {
+                    return false;
+                }
             }
         }
         return true;

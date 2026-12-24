@@ -169,6 +169,10 @@ final class AaTurnsFit implements AaTbt {
     String lastHudTbtState = "";
     long lastHudTbtMs = 0L;
     String lastHudLanesJson = null;
+    String hudNextDir = "NONE";
+    int hudNextDistM = 0;
+    String hudThirdDir = "NONE";
+    int hudThirdDistM = 0;
     final Runnable nameDue = new Runnable() { // from class: hmgapi.mods.wireless.AaTurnsFit.1
         @Override // java.lang.Runnable
         public void run() {
@@ -431,6 +435,12 @@ final class AaTurnsFit implements AaTbt {
             }
             if (i4 > 0) {
                 sendAhead(Math.min(i4, 3));
+            } else {
+                this.hudNextDir = "NONE";
+                this.hudNextDistM = 0;
+                this.hudThirdDir = "NONE";
+                this.hudThirdDistM = 0;
+                broadcastHudTbt(this.navLive && !this.focusNative);
             }
         }
     }
@@ -866,6 +876,10 @@ final class AaTurnsFit implements AaTbt {
         this.displayType = 0;
         this.direction = 0;
         this.distance = 0.0f;
+        this.hudNextDir = "NONE";
+        this.hudNextDistM = 0;
+        this.hudThirdDir = "NONE";
+        this.hudThirdDistM = 0;
         broadcastHudTbt(false);
         broadcastHudLanes("");
     }
@@ -896,6 +910,10 @@ final class AaTurnsFit implements AaTbt {
         this.unit = 0;
         this.displayType = 0;
         this.direction = 0;
+        this.hudNextDir = "NONE";
+        this.hudNextDistM = 0;
+        this.hudThirdDir = "NONE";
+        this.hudThirdDistM = 0;
         broadcastHudTbt(false);
         broadcastHudLanes("");
     }
@@ -911,6 +929,10 @@ final class AaTurnsFit implements AaTbt {
         if (this.navLive) {
             status(2);
         } else {
+            this.hudNextDir = "NONE";
+            this.hudNextDistM = 0;
+            this.hudThirdDir = "NONE";
+            this.hudThirdDistM = 0;
             broadcastHudTbt(false);
             broadcastHudLanes("");
         }
@@ -1063,6 +1085,10 @@ final class AaTurnsFit implements AaTbt {
         this.hudNext = 0;
         this.nextGapM = 0;
         this.hudThird = 0;
+        this.hudNextDir = "NONE";
+        this.hudNextDistM = 0;
+        this.hudThirdDir = "NONE";
+        this.hudThirdDistM = 0;
         this.hudFresh = false;
         this.hudRoad = null;
         sent();
@@ -1637,6 +1663,10 @@ final class AaTurnsFit implements AaTbt {
         this.hudNext = 0;
         this.nextGapM = 0;
         this.hudThird = 0;
+        this.hudNextDir = "NONE";
+        this.hudNextDistM = 0;
+        this.hudThirdDir = "NONE";
+        this.hudThirdDistM = 0;
         this.hudFresh = false;
         this.hudRoad = null;
         this.laneCount = 0;
@@ -1724,23 +1754,29 @@ final class AaTurnsFit implements AaTbt {
         try {
             String dir = live ? AaTurns.mapHudDir(this.event, this.turnSide) : "NONE";
             int distM = (live && !this.distStale && this.remainMeters >= 0) ? this.remainMeters : 0;
+            String nextDir = (live && this.hudNextDir != null && this.hudNextDir.length() > 0) ? this.hudNextDir : "NONE";
+            int nextDistM = (live && !"NONE".equals(nextDir)) ? Math.max(0, this.hudNextDistM) : 0;
+            String thirdDir = (live && this.hudThirdDir != null && this.hudThirdDir.length() > 0) ? this.hudThirdDir : "NONE";
+            int thirdDistM = (live && !"NONE".equals(thirdDir)) ? Math.max(0, this.hudThirdDistM) : 0;
             String roadStr = live ? shownRoad() : "";
             if (roadStr == null) {
                 roadStr = "";
             }
-            String sig = live + "|" + dir + "|" + distM + "|" + roadStr;
+            String sig = live + "|" + dir + "|" + distM + "|" + nextDir + "|" + nextDistM + "|" + thirdDir + "|" + thirdDistM + "|" + roadStr;
             long nowMs = SystemClock.elapsedRealtime();
             if (sig.equals(this.lastHudTbtSig) && (nowMs - this.lastHudTbtMs) < 1000L) {
                 return;
             }
             this.lastHudTbtSig = sig;
             this.lastHudTbtMs = nowMs;
-            String state = live + "|" + dir;
+            String state = live + "|" + dir + "|" + nextDir + "|" + thirdDir;
             if (!state.equals(this.lastHudTbtState)) {
                 this.lastHudTbtState = state;
-                android.util.Log.i("CasperHUD-AA", "AA TBT live=" + live + " dir=" + dir + " dist=" + distM + " road=" + roadStr);
+                android.util.Log.i("CasperHUD-AA", "AA TBT live=" + live + " dir=" + dir + " dist=" + distM
+                        + " next=" + nextDir + "/" + nextDistM + " third=" + thirdDir + "/" + thirdDistM + " road=" + roadStr);
                 if (this.log != null) {
-                    this.log.line("HUD AA TBT: live=" + live + " dir=" + dir + " dist=" + distM);
+                    this.log.line("HUD AA TBT: live=" + live + " dir=" + dir + " dist=" + distM
+                            + " next=" + nextDir + "/" + nextDistM + " third=" + thirdDir + "/" + thirdDistM);
                 }
             }
             android.content.Intent intent = new android.content.Intent("casper.ev.open.app.HUD_AA_TBT");
@@ -1749,6 +1785,10 @@ final class AaTurnsFit implements AaTbt {
             intent.putExtra("live", live);
             intent.putExtra("dir", dir);
             intent.putExtra("dist_m", distM);
+            intent.putExtra("next_dir", nextDir);
+            intent.putExtra("next_dist_m", nextDistM);
+            intent.putExtra("third_dir", thirdDir);
+            intent.putExtra("third_dist_m", thirdDistM);
             intent.putExtra("road", roadStr);
             this.context.sendBroadcast(intent);
         } catch (Throwable unused) {
@@ -1921,11 +1961,26 @@ final class AaTurnsFit implements AaTbt {
             this.nextGapM = this.aheadMeters[0];
             this.hudNext = aheadType(this.aheadEv[0], this.aheadSide[0], this.aheadName[0]);
             this.hudThird = this.aheadOk[1] ? aheadType(this.aheadEv[1], this.aheadSide[1], this.aheadName[1]) : 0;
+            this.hudNextDir = AaTurns.mapHudDir(this.aheadEv[0], this.aheadSide[0]);
+            this.hudNextDistM = Math.max(0, this.aheadMeters[0]);
+            if (this.aheadOk[1]) {
+                this.hudThirdDir = AaTurns.mapHudDir(this.aheadEv[1], this.aheadSide[1]);
+                this.hudThirdDistM = Math.max(0, this.aheadMeters[1]);
+            } else {
+                this.hudThirdDir = "NONE";
+                this.hudThirdDistM = 0;
+            }
             this.hudFresh = ROUNDABOUT_LEFT_IS_A;
+        } else {
+            this.hudNextDir = "NONE";
+            this.hudNextDistM = 0;
+            this.hudThirdDir = "NONE";
+            this.hudThirdDistM = 0;
         }
         for (int i14 = 0; i14 < 3; i14++) {
             this.aheadOk[i14] = false;
         }
+        broadcastHudTbt(this.navLive && !this.focusNative);
     }
 
     void sendRemain() {

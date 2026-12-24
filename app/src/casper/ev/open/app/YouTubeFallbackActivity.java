@@ -27,7 +27,7 @@ public class YouTubeFallbackActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0B111A);
-        root.setPadding((int) (74 * d), 0, 0, 0);
+        root.setPadding((int) ((OverlayDockService.DOCK_WIDTH_DP + 6) * d), 0, 0, 0);
 
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF0F0F0F);

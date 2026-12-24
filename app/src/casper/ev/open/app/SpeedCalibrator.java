@@ -6,39 +6,47 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Bundle;
-import android.os.IBinder;
 import android.os.Looper;
-import android.os.Parcel;
 import android.os.SystemClock;
 import java.util.Locale;
 
 /**
- * Unified 20Hz cluster speed reader + steady-speed ("등속 운전") GPS speed calibrator.
- * - Prefers vehicle-mod op=13 (cluster display speed getter if exposed), falls back to
- *   ISystemService tx=33.
+ * Unified 20Hz vehicle speed reader + spike-proof GPS auto-calibrator.
+ * - Uses ONLY verified ISystemService tx=33 (km/h) as vehicle speed source.
+ *   (Removed vehicle-mod op=13 reflection probe which returned 2x scaled HSCAN raw values.)
+ * - Always outputs a single calibrated speed strictly clamped to [0, 399] km/h.
  * - Passively listens to GPS/PASSIVE LocationManager speed (same GNSS source used by Android Auto).
- * - Collects (clusterKmh, gpsKmh) pairs ONLY during steady-speed cruising (3s stability window).
- * - Never auto-applies calibration; Admin Mode (HudTestActivity) applies scale or fixed offset
- *   so BOTH Casper EV Open and Casper-S9-HUD display the exact same calibrated speed.
+ * - Smoothly auto-learns scale ratio (gps / vehicle) ONLY during steady cruising with clean GPS
+ *   accuracy and bounded slew-rate (MAX_SCALE_STEP = 0.015 per 2s window), rejecting tunnel freezes,
+ *   bridge/multipath spikes, and accel/decel lag.
+ * - When GPS drops (tunnels, underground, bridges), retains the last learned scale factor seamlessly.
  *
  * Strictly Android 4.4.2 (API 19) / Java 7-8 compatible.
  */
 final class SpeedCalibrator {
 
     private static final String PREF = "speed_cal";
-    private static final int RING_LEN = 6; // ~3s window at 500ms sampling
+    private static final int SCHEMA_VER = 2;
+
+    private static final int RING_LEN = 6; // 3.0s steady window at 500ms spacing
     private static final long SAMPLE_SPACING_MS = 500L;
     private static final long RECORD_COOLDOWN_MS = 2000L;
-    private static final long GPS_STALE_MS = 2500L;
-    private static final float MIN_CLUSTER_KMH = 30.0f;
-    private static final float MIN_GPS_KMH = 25.0f;
-    private static final float MAX_GAP_KMH = 15.0f;
-    private static final float MAX_CLUSTER_SPAN = 2.0f;
-    private static final float MAX_GPS_SPAN = 2.5f;
-    private static final float MAX_GPS_ACC_M = 15.0f;
+    private static final long GPS_STALE_MS = 2000L;
+    private static final long LAST_SPEED_HOLD_MS = 1000L;
 
-    private static final float MIN_SCALE = 0.85f;
-    private static final float MAX_SCALE = 1.15f;
+    private static final int MIN_VEHICLE_KMH = 30;
+    private static final float MIN_GPS_KMH = 30.0f;
+    private static final float MAX_GPS_ACC_M = 12.0f;
+    private static final float MAX_GPS_ACCEL_KMH_PER_SEC = 12.0f;
+    private static final float MAX_VEHICLE_SPAN = 2.0f;
+    private static final float MAX_GPS_SPAN = 2.0f;
+
+    private static final float MIN_RATIO = 0.88f;
+    private static final float MAX_RATIO = 1.15f;
+    private static final float EMA_ALPHA_INIT = 0.25f;   // First 5 steady windows
+    private static final float EMA_ALPHA_STEADY = 0.08f; // Smooth long-term tracking
+    private static final float MAX_SCALE_STEP = 0.015f;  // Hard slew-rate guard per 2s window
+
     private static final float MIN_OFFSET = -15.0f;
     private static final float MAX_OFFSET = 15.0f;
     private static final int MIN_SAMPLES_APPLY = 3;
@@ -52,7 +60,8 @@ final class SpeedCalibrator {
         float gpsKmh = -1f;
         float gpsAccM = -1f;
         boolean gpsFresh;
-        boolean calEnabled;
+        String gpsStatus = "터널/GPS 대기 (직전 보정 유지)";
+        boolean calEnabled = true;
         float calScale = 1.0f;
         float calOffset = 0.0f;
         int sampleCount;
@@ -65,8 +74,8 @@ final class SpeedCalibrator {
     private final SharedPreferences prefs;
     private final Object lock = new Object();
 
-    // Persisted calibration parameters
-    private volatile boolean calEnabled = false;
+    // Persisted calibration parameters (auto-cal ON by default, neutral 1.0x until GPS teaches)
+    private volatile boolean calEnabled = true;
     private volatile float calScale = 1.0f;
     private volatile float calOffset = 0.0f;
 
@@ -77,24 +86,23 @@ final class SpeedCalibrator {
     private double sumDiff = 0.0;
     private final int[] bandCount = new int[3];     // 30-59, 60-89, 90+
     private final double[] bandDiffSum = new double[3];
-    private int unsavedSamples = 0;
 
-    // Live shared speed cache (consumed by both VehicleActivity 20Hz & HudBridgeService 15-20Hz)
+    // Live shared speed cache (consumed by both VehicleActivity 20Hz & HudBridgeService 10-20Hz)
     private volatile int latestRawKmh = -1;
     private volatile int latestCalibratedKmh = -1;
     private volatile long latestSpeedMs = 0L;
     private volatile String speedSource = "MICOM_TX33";
 
-    // vehicle-mod op=13 availability cache
-    private volatile long lastClusterProbeMs = 0L;
-    private volatile boolean clusterOpSupported = true;
-
-    // GPS speed state
+    // GPS speed & spike-filter state
     private LocationManager locMgr;
     private boolean gpsRegistered = false;
     private volatile float lastGpsKmh = -1f;
     private volatile float lastGpsAccM = -1f;
     private volatile long lastGpsElapsedMs = 0L;
+    private volatile float prevGpsKmh = -1f;
+    private volatile long prevGpsElapsedMs = 0L;
+    private volatile long lastSpikeBlockedMs = 0L;
+    private volatile String lastGpsStatus = "터널/GPS 대기 (직전 보정 유지)";
 
     // Steady-speed ring buffer
     private final float[] ringCluster = new float[RING_LEN];
@@ -124,10 +132,38 @@ final class SpeedCalibrator {
         loadPrefs();
     }
 
+    /**
+     * Package-private constructor for standalone JVM unit tests (no SharedPreferences/Context).
+     */
+    SpeedCalibrator(SharedPreferences prefsForTest) {
+        this.appCtx = null;
+        this.prefs = prefsForTest;
+        if (prefsForTest != null) {
+            loadPrefs();
+        }
+    }
+
     private void loadPrefs() {
         synchronized (lock) {
-            calEnabled = prefs.getBoolean("cal_enabled", false);
-            calScale = clamp(prefs.getFloat("cal_scale", 1.0f), MIN_SCALE, MAX_SCALE);
+            int ver = prefs.getInt("cal_schema_ver", 0);
+            if (ver < SCHEMA_VER) {
+                // Reset any v1 data polluted by the removed op=13 2x HSCAN probe
+                calEnabled = true;
+                calScale = 1.0f;
+                calOffset = 0.0f;
+                sampleCount = 0;
+                sumCluster = 0.0;
+                sumGps = 0.0;
+                sumDiff = 0.0;
+                for (int i = 0; i < 3; i++) {
+                    bandCount[i] = 0;
+                    bandDiffSum[i] = 0.0;
+                }
+                savePrefsLocked();
+                return;
+            }
+            calEnabled = prefs.getBoolean("cal_enabled", true);
+            calScale = clamp(prefs.getFloat("cal_scale", 1.0f), MIN_RATIO, MAX_RATIO);
             calOffset = clamp(prefs.getFloat("cal_offset", 0.0f), MIN_OFFSET, MAX_OFFSET);
             sampleCount = prefs.getInt("sample_count", 0);
             sumCluster = Double.longBitsToDouble(prefs.getLong("sum_cluster_bits", Double.doubleToRawLongBits(0.0)));
@@ -141,7 +177,11 @@ final class SpeedCalibrator {
     }
 
     private void savePrefsLocked() {
+        if (prefs == null) {
+            return;
+        }
         SharedPreferences.Editor ed = prefs.edit();
+        ed.putInt("cal_schema_ver", SCHEMA_VER);
         ed.putBoolean("cal_enabled", calEnabled);
         ed.putFloat("cal_scale", calScale);
         ed.putFloat("cal_offset", calOffset);
@@ -154,23 +194,17 @@ final class SpeedCalibrator {
             ed.putLong("band_diff_" + i, Double.doubleToRawLongBits(bandDiffSum[i]));
         }
         ed.apply();
-        unsavedSamples = 0;
     }
 
     private final LocationListener gpsListener = new LocationListener() {
         @Override
         public void onLocationChanged(Location loc) {
-            if (loc == null) {
+            if (loc == null || !loc.hasSpeed()) {
                 return;
             }
-            if (loc.hasSpeed()) {
-                float kmh = loc.getSpeed() * 3.6f;
-                if (!Float.isNaN(kmh) && kmh >= 0.0f && kmh <= 399.0f) {
-                    lastGpsKmh = kmh;
-                    lastGpsAccM = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
-                    lastGpsElapsedMs = SystemClock.elapsedRealtime();
-                }
-            }
+            float kmh = loc.getSpeed() * 3.6f;
+            float accM = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
+            onGpsSample(kmh, accM, SystemClock.elapsedRealtime());
         }
 
         @Override
@@ -186,7 +220,66 @@ final class SpeedCalibrator {
         }
     };
 
+    /**
+     * Pure GPS ingestion & multipath spike guard (package-private for JVM unit tests).
+     * Returns true if the GPS sample was accepted, false if rejected as noisy/spike.
+     */
+    boolean onGpsSample(float kmh, float accM, long nowMs) {
+        if (Float.isNaN(kmh) || Float.isInfinite(kmh) || kmh < 0.0f || kmh > 399.0f) {
+            return false;
+        }
+        if (accM >= 0.0f && accM > MAX_GPS_ACC_M) {
+            // Poor accuracy (tunnel/underpass/urban canyon): do NOT refresh lastGpsElapsedMs
+            synchronized (lock) {
+                ringCount = 0;
+                ringIdx = 0;
+            }
+            lastGpsStatus = "터널/GPS 정밀도 낮음 (직전 보정 유지)";
+            return false;
+        }
+
+        long prevMs = prevGpsElapsedMs;
+        float prevK = prevGpsKmh;
+        if (prevMs > 0L) {
+            long dtMs = nowMs - prevMs;
+            if (dtMs >= 50L && dtMs <= 3000L) {
+                float dtSec = dtMs / 1000.0f;
+                float accel = Math.abs(kmh - prevK) / dtSec;
+                if (accel > MAX_GPS_ACCEL_KMH_PER_SEC) {
+                    synchronized (lock) {
+                        ringCount = 0;
+                        ringIdx = 0;
+                    }
+                    lastSpikeBlockedMs = nowMs;
+                    lastGpsStatus = "GPS 튐 차단";
+                    return false;
+                }
+            } else if (dtMs > 3000L && latestRawKmh >= MIN_VEHICLE_KMH) {
+                float ratio = kmh / (float) latestRawKmh;
+                if (ratio < MIN_RATIO || ratio > MAX_RATIO) {
+                    synchronized (lock) {
+                        ringCount = 0;
+                        ringIdx = 0;
+                    }
+                    lastSpikeBlockedMs = nowMs;
+                    lastGpsStatus = "GPS 튐 차단";
+                    return false;
+                }
+            }
+        }
+
+        prevGpsKmh = kmh;
+        prevGpsElapsedMs = nowMs;
+        lastGpsKmh = kmh;
+        lastGpsAccM = accM;
+        lastGpsElapsedMs = nowMs;
+        return true;
+    }
+
     void startGps(Context ctx) {
+        if (appCtx == null) {
+            return;
+        }
         synchronized (lock) {
             if (gpsRegistered) {
                 return;
@@ -218,9 +311,7 @@ final class SpeedCalibrator {
 
     void stopGps() {
         synchronized (lock) {
-            if (unsavedSamples > 0) {
-                savePrefsLocked();
-            }
+            savePrefsLocked();
             if (!gpsRegistered || locMgr == null) {
                 return;
             }
@@ -246,72 +337,37 @@ final class SpeedCalibrator {
     }
 
     /**
-     * Reads raw speed (prefers vehicle-mod op=13 cluster display speed, falls back to ISystemService tx=33),
-     * feeds steady-speed GPS collector, updates shared 20Hz cache, and returns calibrated speed.
+     * Reads verified vehicle speed (ISystemService tx=33), updates GPS auto-calibration during
+     * steady cruising, and always returns a single calibrated non-negative speed [0, 399].
      */
     int sampleAndGetCalibratedSpeed() {
-        int raw = readRawClusterSpeedKmh();
-        int cal = applyCalibration(raw);
-        if (raw >= 0) {
-            latestRawKmh = raw;
-            latestCalibratedKmh = cal;
-            latestSpeedMs = SystemClock.elapsedRealtime();
-            onSteadySampleCandidate(raw, lastGpsKmh, lastGpsAccM, lastGpsElapsedMs, latestSpeedMs);
+        if (!gpsRegistered && appCtx != null) {
+            startGps(appCtx);
         }
+        long now = SystemClock.elapsedRealtime();
+        int raw = readRawVehicleSpeedKmh();
+        if (raw < 0) {
+            int hold = latestCalibratedKmh;
+            if (hold >= 0 && latestSpeedMs > 0L && (now - latestSpeedMs) <= LAST_SPEED_HOLD_MS) {
+                return hold;
+            }
+            return 0;
+        }
+        int cal = applyCalibration(raw);
+        latestRawKmh = raw;
+        latestCalibratedKmh = cal;
+        latestSpeedMs = now;
+        onSteadySampleCandidate(raw, lastGpsKmh, lastGpsAccM, lastGpsElapsedMs, now);
         return cal;
     }
 
-    int readRawClusterSpeedKmh() {
-        long now = SystemClock.elapsedRealtime();
-        // Periodically try vehicle-mod op=13 cluster display speed if supported
-        if (clusterOpSupported || (now - lastClusterProbeMs) >= 15000L) {
-            lastClusterProbeMs = now;
-            int clu = queryClusterSpeedOp13();
-            if (clu >= 0 && clu <= 399) {
-                clusterOpSupported = true;
-                speedSource = "CLUSTER";
-                return clu;
-            }
-            clusterOpSupported = false;
-        }
-        int tx33 = AbstractC0024g.c("com.hkmc.micom.system", "com.hkmc.micom.ISystemService", 33, null, true, -1);
+    int readRawVehicleSpeedKmh() {
         speedSource = "MICOM_TX33";
-        if (tx33 < 0) {
+        int tx33 = AbstractC0024g.c("com.hkmc.micom.system", "com.hkmc.micom.ISystemService", 33, null, true, -1);
+        if (tx33 < 0 || tx33 > 399) {
             return -1;
         }
-        return Math.min(399, tx33);
-    }
-
-    private static int queryClusterSpeedOp13() {
-        IBinder v = AbstractC0024g.n("casper.ev.open.vehicle");
-        if (v == null) {
-            return -1;
-        }
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            if (!v.transact(13, data, reply, 0)) {
-                return -1;
-            }
-            String s = reply.readString();
-            if (s == null || s.length() == 0 || s.startsWith("none=") || "refused".equals(s) || s.startsWith("error:")) {
-                return -1;
-            }
-            int eq = s.indexOf('=');
-            if (eq < 0 || eq + 1 >= s.length()) {
-                return -1;
-            }
-            float val = Float.parseFloat(s.substring(eq + 1).trim());
-            if (Float.isNaN(val) || val < 0.0f || val > 399.0f) {
-                return -1;
-            }
-            return Math.round(val);
-        } catch (Throwable ignored) {
-            return -1;
-        } finally {
-            data.recycle();
-            reply.recycle();
-        }
+        return tx33;
     }
 
     int applyCalibration(int rawKmh) {
@@ -320,10 +376,10 @@ final class SpeedCalibrator {
 
     static int applyCalibrationMath(int rawKmh, boolean enabled, float scale, float offset) {
         if (rawKmh <= 0) {
-            return rawKmh;
+            return 0;
         }
         if (!enabled) {
-            return rawKmh;
+            return Math.min(399, rawKmh);
         }
         int out = Math.round((rawKmh * scale) + offset);
         if (out < 0) return 0;
@@ -332,76 +388,119 @@ final class SpeedCalibrator {
     }
 
     /**
-     * Pure steady-speed filter logic (exposed package-private for standalone JVM unit testing).
-     * Returns true if a new steady-speed calibration sample was recorded.
+     * Pure steady-speed filter & smooth EMA auto-calibration (package-private for JVM unit tests).
+     * Returns true if a new steady-speed calibration window was recorded and applied.
      */
-    boolean onSteadySampleCandidate(int rawClusterKmh, float gpsKmh, float gpsAccM, long gpsElapsedMs, long nowMs) {
+    boolean onSteadySampleCandidate(int rawVehKmh, float gpsKmh, float gpsAccM, long gpsElapsedMs, long nowMs) {
         if ((nowMs - lastRingSampleMs) < SAMPLE_SPACING_MS) {
             return false;
         }
         lastRingSampleMs = nowMs;
 
-        boolean valid = (rawClusterKmh >= MIN_CLUSTER_KMH)
-                && (gpsElapsedMs > 0L)
-                && ((nowMs - gpsElapsedMs) <= GPS_STALE_MS)
-                && (gpsKmh >= MIN_GPS_KMH)
-                && (gpsAccM < 0f || gpsAccM <= MAX_GPS_ACC_M)
-                && (Math.abs(rawClusterKmh - gpsKmh) <= MAX_GAP_KMH);
-
-        if (!valid) {
+        boolean gpsFresh = (gpsElapsedMs > 0L) && ((nowMs - gpsElapsedMs) <= GPS_STALE_MS);
+        boolean spikeRecent = (lastSpikeBlockedMs > 0L) && ((nowMs - lastSpikeBlockedMs) <= 2000L);
+        if (rawVehKmh < MIN_VEHICLE_KMH) {
             synchronized (lock) {
                 ringCount = 0;
                 ringIdx = 0;
             }
+            if (!spikeRecent) {
+                lastGpsStatus = gpsFresh ? "저속 (<30)" : "터널/GPS 대기 (직전 보정 유지)";
+            }
+            return false;
+        }
+
+        if (!gpsFresh || gpsKmh < MIN_GPS_KMH || (gpsAccM >= 0f && gpsAccM > MAX_GPS_ACC_M)) {
+            synchronized (lock) {
+                ringCount = 0;
+                ringIdx = 0;
+            }
+            if (!spikeRecent) {
+                lastGpsStatus = "터널/GPS 대기 (직전 보정 유지)";
+            }
+            return false;
+        }
+
+        float ratio = gpsKmh / (float) rawVehKmh;
+        if (Float.isNaN(ratio) || ratio < MIN_RATIO || ratio > MAX_RATIO) {
+            synchronized (lock) {
+                ringCount = 0;
+                ringIdx = 0;
+            }
+            lastGpsStatus = "GPS 튐 차단";
+            lastSpikeBlockedMs = nowMs;
             return false;
         }
 
         synchronized (lock) {
-            ringCluster[ringIdx] = rawClusterKmh;
+            ringCluster[ringIdx] = rawVehKmh;
             ringGps[ringIdx] = gpsKmh;
             ringIdx = (ringIdx + 1) % RING_LEN;
             if (ringCount < RING_LEN) {
                 ringCount++;
             }
             if (ringCount < RING_LEN) {
+                if (!spikeRecent) {
+                    lastGpsStatus = "등속 확인 중 (" + ringCount + "/" + RING_LEN + ")";
+                }
                 return false;
             }
             if ((nowMs - lastRecordMs) < RECORD_COOLDOWN_MS) {
                 return false;
             }
 
-            float minC = Float.MAX_VALUE, maxC = -Float.MAX_VALUE, sumC = 0f;
+            float minV = Float.MAX_VALUE, maxV = -Float.MAX_VALUE, sumV = 0f;
             float minG = Float.MAX_VALUE, maxG = -Float.MAX_VALUE, sumG = 0f;
             for (int i = 0; i < RING_LEN; i++) {
-                float c = ringCluster[i];
+                float v = ringCluster[i];
                 float g = ringGps[i];
-                if (c < minC) minC = c;
-                if (c > maxC) maxC = c;
+                if (v < minV) minV = v;
+                if (v > maxV) maxV = v;
                 if (g < minG) minG = g;
                 if (g > maxG) maxG = g;
-                sumC += c;
+                sumV += v;
                 sumG += g;
             }
-            if ((maxC - minC) > MAX_CLUSTER_SPAN || (maxG - minG) > MAX_GPS_SPAN) {
+            if ((maxV - minV) > MAX_VEHICLE_SPAN || (maxG - minG) > MAX_GPS_SPAN) {
+                lastGpsStatus = "가감속 대기 (보정 보류)";
                 return false;
             }
 
-            float avgC = sumC / RING_LEN;
+            float avgV = sumV / RING_LEN;
             float avgG = sumG / RING_LEN;
-            float diff = avgG - avgC;
+            float diff = avgG - avgV;
+            float windowRatio = clamp(avgG / avgV, MIN_RATIO, MAX_RATIO);
+
             sampleCount++;
-            sumCluster += avgC;
+            sumCluster += avgV;
             sumGps += avgG;
             sumDiff += diff;
-            int band = avgC < 60f ? 0 : (avgC < 90f ? 1 : 2);
+            int band = avgV < 60f ? 0 : (avgV < 90f ? 1 : 2);
             bandCount[band]++;
             bandDiffSum[band] += diff;
-            lastRecordMs = nowMs;
-            unsavedSamples++;
-            if (unsavedSamples >= 5) {
-                savePrefsLocked();
+
+            if (calEnabled) {
+                float alpha = (sampleCount <= 5) ? EMA_ALPHA_INIT : EMA_ALPHA_STEADY;
+                float target = calScale + alpha * (windowRatio - calScale);
+                float step = clamp(target - calScale, -MAX_SCALE_STEP, MAX_SCALE_STEP);
+                calScale = clamp(calScale + step, MIN_RATIO, MAX_RATIO);
+                lastGpsStatus = "정상 보정중";
+            } else {
+                lastGpsStatus = "보정 해제됨 (학습만 기록)";
             }
+
+            lastRecordMs = nowMs;
+            savePrefsLocked();
             return true;
+        }
+    }
+
+    String enableAutoCalibration() {
+        synchronized (lock) {
+            calEnabled = true;
+            calScale = clamp(calScale, MIN_RATIO, MAX_RATIO);
+            savePrefsLocked();
+            return String.format(Locale.US, "자동 GPS 보정 ON (×%.4f %+.1f km/h)", Float.valueOf(calScale), Float.valueOf(calOffset));
         }
     }
 
@@ -410,7 +509,7 @@ final class SpeedCalibrator {
             if (sampleCount < MIN_SAMPLES_APPLY || sumCluster <= 0.0) {
                 return "등속 샘플 부족 (" + sampleCount + "/" + MIN_SAMPLES_APPLY + "건)";
             }
-            float rec = clamp((float) (sumGps / sumCluster), MIN_SCALE, MAX_SCALE);
+            float rec = clamp((float) (sumGps / sumCluster), MIN_RATIO, MAX_RATIO);
             calEnabled = true;
             calScale = rec;
             calOffset = 0.0f;
@@ -448,7 +547,7 @@ final class SpeedCalibrator {
             calScale = 1.0f;
             calOffset = 0.0f;
             savePrefsLocked();
-            return "속도 보정 해제됨 (원본 계기판 속도 사용)";
+            return "속도 보정 해제됨 (원본 차량 속도 tx=33 1.0× 사용)";
         }
     }
 
@@ -464,8 +563,15 @@ final class SpeedCalibrator {
             }
             ringCount = 0;
             ringIdx = 0;
+            calScale = 1.0f;
+            calOffset = 0.0f;
+            calEnabled = true;
+            prevGpsKmh = -1f;
+            prevGpsElapsedMs = 0L;
+            lastSpikeBlockedMs = 0L;
+            lastGpsStatus = "초기화됨 (자동 보정 1.0× 대기)";
             savePrefsLocked();
-            return "등속 운전 수집 샘플 초기화 완료";
+            return "등속 학습 샘플 및 보정계수 초기화 완료 (1.0×)";
         }
     }
 
@@ -478,13 +584,14 @@ final class SpeedCalibrator {
         s.gpsKmh = lastGpsKmh;
         s.gpsAccM = lastGpsAccM;
         s.gpsFresh = (lastGpsElapsedMs > 0L && (now - lastGpsElapsedMs) <= GPS_STALE_MS);
+        s.gpsStatus = lastGpsStatus;
         synchronized (lock) {
             s.calEnabled = calEnabled;
             s.calScale = calScale;
             s.calOffset = calOffset;
             s.sampleCount = sampleCount;
             s.recScale = (sampleCount > 0 && sumCluster > 0.0)
-                    ? clamp((float) (sumGps / sumCluster), MIN_SCALE, MAX_SCALE) : 1.0f;
+                    ? clamp((float) (sumGps / sumCluster), MIN_RATIO, MAX_RATIO) : 1.0f;
             s.recOffset = (sampleCount > 0)
                     ? clamp((float) (sumDiff / sampleCount), MIN_OFFSET, MAX_OFFSET) : 0.0f;
             s.bandSummary = String.format(Locale.US, "30-60:%d(%+.1f) 60-90:%d(%+.1f) 90+:%d(%+.1f)",

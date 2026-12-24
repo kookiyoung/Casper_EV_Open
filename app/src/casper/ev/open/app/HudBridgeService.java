@@ -37,6 +37,12 @@ public class HudBridgeService extends Service {
 
     static final String ACTION_AA_TBT = "casper.ev.open.app.HUD_AA_TBT";
     static final String ACTION_AA_LANES = "casper.ev.open.app.HUD_AA_LANES";
+    static final String ACTION_AA_ENDED = "cs.evlink.cpwl.AA_ENDED";
+    static final String ACTION_RECONNECT_WIRELESS_AA = "casper.ev.open.app.HUD_RECONNECT_WIRELESS_AA";
+    private static final long AA_RECONNECT_STABILIZE_MS = 4000L;
+    private static final long AA_RECONNECT_INTERVAL_MS = 10000L;
+    private static final int AA_RECONNECT_MAX_ATTEMPTS = 3;
+    private static final long AA_ATTACH_CORRELATION_MS = 30000L;
     static final int SIM_OFF = 0;
     static final int SIM_STATIC = 1;
     static final int SIM_SCENARIO = 2;
@@ -65,6 +71,13 @@ public class HudBridgeService extends Service {
         String usbVidPid = "";
         String usbEndpointInfo = "";
         int usbConsecutiveErrors;
+        boolean idMatchRequired = true;
+        int idMatchState = HudUsbHost.ID_MATCH_NONE;
+        String targetIdSummary = HudUsbHost.TARGET_VID_PID + " · " + HudUsbHost.TARGET_PRODUCT_NAME;
+        String detectedIdSummary = "(연결 안 됨)";
+        boolean aaAutoReconnect = true;
+        boolean aaConnected;
+        String aaReconnectStatus = "대기 중";
         int simMode = SIM_OFF;
         String simLabel = "";
         long seq;
@@ -74,6 +87,10 @@ public class HudBridgeService extends Service {
         String activeSource = "NONE";
         String dir = "NONE";
         int distM;
+        String nextDir = "NONE";
+        int nextDistM;
+        String thirdDir = "NONE";
+        int thirdDistM;
         int camLimit;
         int camDistM;
         boolean camSection;
@@ -86,8 +103,9 @@ public class HudBridgeService extends Service {
         int rawSpeedKmh;
         float gpsSpeedKmh = -1f;
         boolean gpsFresh;
+        String calGpsStatus = "";
         String speedSource = "MICOM_TX33";
-        boolean calEnabled;
+        boolean calEnabled = true;
         float calScale = 1.0f;
         float calOffset = 0.0f;
         int calSampleCount;
@@ -107,13 +125,26 @@ public class HudBridgeService extends Service {
     private volatile boolean aaLive = false;
     private volatile String aaDir = "NONE";
     private volatile int aaDistM = 0;
+    private volatile String aaNextDir = "NONE";
+    private volatile int aaNextDistM = 0;
+    private volatile String aaThirdDir = "NONE";
+    private volatile int aaThirdDistM = 0;
     private volatile long aaTbtMs = 0L;
     private volatile String aaLanesJson = "";
     private volatile long aaLanesMs = 0L;
+    private volatile boolean lastSysAaConnected = false;
+    private volatile long lastS9UsbEventMs = 0L;
+    private volatile int aaReconnectAttempt = 0;
+    private volatile boolean aaReconnectScheduled = false;
+    private volatile String aaReconnectStatus = "대기 중";
 
     // Stock Navi / Speed Camera cache from vehicle-mod op=11
     private volatile String stockTbtDir = "NONE";
     private volatile int stockTbtDistM = 0;
+    private volatile String stockNextDir = "NONE";
+    private volatile int stockNextDistM = 0;
+    private volatile String stockThirdDir = "NONE";
+    private volatile int stockThirdDistM = 0;
     private volatile long stockTbtAgeMs = -1L;
     private volatile int stockCamDistM = 0;
     private volatile int stockCamLimit = 0;
@@ -137,6 +168,10 @@ public class HudBridgeService extends Service {
     private volatile int simSpeedKmh = 0;
     private volatile String simDir = "NONE";
     private volatile int simDistM = 0;
+    private volatile String simNextDir = "NONE";
+    private volatile int simNextDistM = 0;
+    private volatile String simThirdDir = "NONE";
+    private volatile int simThirdDistM = 0;
     private volatile int simCamLimit = 0;
     private volatile int simCamDistM = 0;
     private volatile boolean simCamSection = false;
@@ -147,6 +182,10 @@ public class HudBridgeService extends Service {
     private volatile String lastSource = "NONE";
     private volatile String lastDir = "NONE";
     private volatile int lastDistM = 0;
+    private volatile String lastNextDir = "NONE";
+    private volatile int lastNextDistM = 0;
+    private volatile String lastThirdDir = "NONE";
+    private volatile int lastThirdDistM = 0;
     private volatile int lastCamLimit = 0;
     private volatile int lastCamDistM = 0;
     private volatile boolean lastCamSection = false;
@@ -216,6 +255,14 @@ public class HudBridgeService extends Service {
             snap.usbVidPid = inst.sender.getConnectedVidPid();
             snap.usbEndpointInfo = inst.sender.getSelectedEndpointInfo();
             snap.usbConsecutiveErrors = inst.sender.getConsecutiveErrors();
+            HudUsbHost host = inst.sender.getUsbHost();
+            snap.idMatchRequired = cfg.idMatchRequired;
+            snap.idMatchState = host.getIdMatchState();
+            snap.targetIdSummary = host.getTargetIdSummary();
+            snap.detectedIdSummary = host.getDetectedDeviceSummary();
+            snap.aaAutoReconnect = cfg.aaAutoReconnect;
+            snap.aaConnected = "1".equals(getSysProp("sys.evl.aa")) || inst.aaLive;
+            snap.aaReconnectStatus = inst.aaReconnectStatus;
             snap.simMode = inst.simMode;
             snap.simLabel = inst.simLabel;
             snap.seq = inst.sender.getSeq();
@@ -225,6 +272,10 @@ public class HudBridgeService extends Service {
             snap.activeSource = inst.lastSource;
             snap.dir = inst.lastDir;
             snap.distM = inst.lastDistM;
+            snap.nextDir = inst.lastNextDir;
+            snap.nextDistM = inst.lastNextDistM;
+            snap.thirdDir = inst.lastThirdDir;
+            snap.thirdDistM = inst.lastThirdDistM;
             snap.camLimit = inst.lastCamLimit;
             snap.camDistM = inst.lastCamDistM;
             snap.camSection = inst.lastCamSection;
@@ -239,10 +290,15 @@ public class HudBridgeService extends Service {
             try {
                 HudSender probe = new HudSender(ctx);
                 HudSender.Config cfg = probe.getConfigSnapshot();
+                snap.running = false;
                 snap.enabled = cfg.enabled;
                 snap.hz = cfg.hz;
-                snap.usbConnected = probe.isUsbConnected();
-                snap.usbStatus = probe.getUsbStatusText();
+                snap.usbConnected = false;
+                snap.usbStatus = cfg.enabled ? probe.getUsbStatusText() : "HUD 모드 OFF (USB 필터 미적용 · 송신 중지)";
+                snap.idMatchRequired = cfg.idMatchRequired;
+                snap.aaAutoReconnect = cfg.aaAutoReconnect;
+                snap.aaConnected = "1".equals(getSysProp("sys.evl.aa"));
+                snap.aaReconnectStatus = cfg.enabled ? "대기 중" : "HUD 모드 OFF";
                 probe.close();
             } catch (Throwable ignored) {
             }
@@ -260,6 +316,7 @@ public class HudBridgeService extends Service {
             snap.rawSpeedKmh = cs.rawKmh >= 0 ? cs.rawKmh : 0;
             snap.gpsSpeedKmh = cs.gpsKmh;
             snap.gpsFresh = cs.gpsFresh;
+            snap.calGpsStatus = cs.gpsStatus;
             snap.speedSource = cs.source;
             snap.calEnabled = cs.calEnabled;
             snap.calScale = cs.calScale;
@@ -280,11 +337,11 @@ public class HudBridgeService extends Service {
         if (ctx == null) {
             return "Context 없음";
         }
-        HudUsbHost temp = new HudUsbHost(ctx);
+        HudSender probe = new HudSender(ctx);
         try {
-            return temp.inspectUsbDevices();
+            return probe.getUsbHost().inspectUsbDevices();
         } finally {
-            temp.close();
+            probe.close();
         }
     }
 
@@ -294,12 +351,15 @@ public class HudBridgeService extends Service {
             return inst.sender.getUsbHost().requestPermissionForCandidate(ctx);
         }
         if (ctx != null) {
-            start(ctx);
-            HudUsbHost temp = new HudUsbHost(ctx);
+            HudSender probe = new HudSender(ctx);
             try {
-                return temp.requestPermissionForCandidate(ctx);
+                if (!probe.getConfigSnapshot().enabled) {
+                    return "HUD 모드 OFF — 관리자모드에서 HUD 모드를 먼저 켜세요";
+                }
+                start(ctx);
+                return probe.getUsbHost().requestPermissionForCandidate(ctx);
             } finally {
-                temp.close();
+                probe.close();
             }
         }
         return "서비스 미실행";
@@ -385,8 +445,164 @@ public class HudBridgeService extends Service {
         }
     }
 
+    static boolean setHudModeEnabled(Context ctx, boolean enabled) {
+        int hz = HudSender.DEFAULT_HZ;
+        boolean idMatch = true;
+        boolean aaReconnect = true;
+        try {
+            HudSender probe = new HudSender(ctx);
+            HudSender.Config cfg = probe.getConfigSnapshot();
+            hz = cfg.hz;
+            idMatch = cfg.idMatchRequired;
+            aaReconnect = cfg.aaAutoReconnect;
+            probe.close();
+        } catch (Throwable ignored) {
+        }
+        return saveConfig(ctx, enabled, hz, idMatch, aaReconnect);
+    }
+
+    static boolean saveConfig(Context ctx, boolean enabled, int hz, boolean idMatchRequired, boolean aaAutoReconnect) {
+        HudBridgeService inst = sInstance;
+        boolean ok;
+        if (inst != null && inst.sender != null) {
+            ok = inst.sender.saveConfig(enabled, hz, idMatchRequired, aaAutoReconnect);
+            if (!enabled) {
+                inst.simMode = SIM_OFF;
+                inst.simLabel = "";
+                inst.cancelAaReconnect("HUD 모드 OFF");
+                inst.sender.getUsbHost().setHudModeEnabled(false);
+            } else {
+                inst.sender.getUsbHost().setHudModeEnabled(true);
+                if (!aaAutoReconnect) {
+                    inst.cancelAaReconnect("자동 재연결 OFF");
+                }
+            }
+        } else {
+            try {
+                HudSender probe = new HudSender(ctx);
+                ok = probe.saveConfig(enabled, hz, idMatchRequired, aaAutoReconnect);
+                probe.close();
+            } catch (Throwable ignored) {
+                ok = false;
+            }
+        }
+        if (ok && ctx != null) {
+            if (!enabled) {
+                stop(ctx);
+            } else {
+                start(ctx);
+            }
+        }
+        return ok;
+    }
+
+    private static String getSysProp(String key) {
+        try {
+            Object v = Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String.class, String.class)
+                    .invoke(null, key, "");
+            return v instanceof String ? ((String) v).trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private void cancelAaReconnect(String status) {
+        Handler h = workerHandler;
+        if (h != null) {
+            h.removeCallbacks(aaReconnectRunnable);
+        }
+        aaReconnectScheduled = false;
+        aaReconnectAttempt = 0;
+        if (status != null) {
+            aaReconnectStatus = status;
+        }
+    }
+
+    private void maybeScheduleAaReconnect(String reason) {
+        if (!running || sender == null) {
+            return;
+        }
+        HudSender.Config cfg = sender.getConfigSnapshot();
+        if (!cfg.aaAutoReconnect) {
+            aaReconnectStatus = "끊김 감지 (자동 재연결 OFF)";
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        boolean s9Related = sender.isUsbConnected()
+                || sender.getUsbHost().isAnyWhitelistedS9Attached()
+                || (lastS9UsbEventMs > 0L && (now - lastS9UsbEventMs) <= AA_ATTACH_CORRELATION_MS);
+        if (!s9Related) {
+            Log.i("CasperHUD-AA", "AA ended without S9 USB correlation (" + reason + "), skip reconnect");
+            return;
+        }
+        if (aaReconnectScheduled) {
+            return;
+        }
+        Handler h = workerHandler;
+        if (h == null) {
+            return;
+        }
+        aaReconnectAttempt = 0;
+        aaReconnectScheduled = true;
+        aaReconnectStatus = "끊김 감지 · 4초 안정화 대기 중";
+        Log.i("CasperHUD-AA", "Wireless AA disconnect (" + reason + "), scheduling reconnect in 4s");
+        h.removeCallbacks(aaReconnectRunnable);
+        h.postDelayed(aaReconnectRunnable, AA_RECONNECT_STABILIZE_MS);
+    }
+
+    private final Runnable aaReconnectRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!running || sender == null) {
+                return;
+            }
+            if ("1".equals(getSysProp("sys.evl.aa"))) {
+                cancelAaReconnect("무선 AA 재연결 성공");
+                return;
+            }
+            HudSender.Config cfg = sender.getConfigSnapshot();
+            if (!cfg.aaAutoReconnect) {
+                cancelAaReconnect("자동 재연결 중지(OFF)");
+                return;
+            }
+            if (aaReconnectAttempt >= AA_RECONNECT_MAX_ATTEMPTS) {
+                aaReconnectScheduled = false;
+                aaReconnectStatus = "무선 AA 재연결 실패 (3/3 한도 도달 · 대기)";
+                Log.w("CasperHUD-AA", aaReconnectStatus);
+                return;
+            }
+            aaReconnectAttempt++;
+            String btAddr = getSysProp("persist.sys.evl.aaaddr");
+            try {
+                Intent targeted = new Intent(ACTION_RECONNECT_WIRELESS_AA);
+                targeted.setPackage("com.google.android.projection.sink");
+                if (btAddr.length() >= 17) {
+                    targeted.putExtra("bt_addr", btAddr);
+                }
+                sendBroadcast(targeted);
+            } catch (Throwable t) {
+                Log.w("CasperHUD-AA", "AA reconnect broadcast err: " + t.getClass().getSimpleName());
+            }
+            aaReconnectStatus = "무선 AA 재연결 시도 (" + aaReconnectAttempt + "/" + AA_RECONNECT_MAX_ATTEMPTS + ")"
+                    + (btAddr.length() >= 17 ? "" : " · MAC 미저장");
+            Log.i("CasperHUD-AA", aaReconnectStatus);
+            Handler h = workerHandler;
+            if (running && h != null) {
+                h.postDelayed(this, AA_RECONNECT_INTERVAL_MS);
+            }
+        }
+    };
+
     static boolean startStaticSimulation(Context ctx, String label, int speedKmh, String dir, int distM,
                                          int camLimit, int camDistM, boolean camSection, String lanesJson) {
+        return startStaticSimulation(ctx, label, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                "NONE", 0, "NONE", 0);
+    }
+
+    static boolean startStaticSimulation(Context ctx, String label, int speedKmh, String dir, int distM,
+                                         int camLimit, int camDistM, boolean camSection, String lanesJson,
+                                         String nextDir, int nextDistM, String thirdDir, int thirdDistM) {
         if (sInstance == null && ctx != null) {
             start(ctx);
         }
@@ -397,6 +613,10 @@ public class HudBridgeService extends Service {
         inst.simSpeedKmh = Math.max(0, Math.min(399, speedKmh));
         inst.simDir = (dir != null && dir.length() > 0) ? dir : "NONE";
         inst.simDistM = Math.max(0, distM);
+        inst.simNextDir = (nextDir != null && nextDir.length() > 0) ? nextDir : "NONE";
+        inst.simNextDistM = Math.max(0, nextDistM);
+        inst.simThirdDir = (thirdDir != null && thirdDir.length() > 0) ? thirdDir : "NONE";
+        inst.simThirdDistM = Math.max(0, thirdDistM);
         inst.simCamLimit = Math.max(0, camLimit);
         inst.simCamDistM = Math.max(0, camDistM);
         inst.simCamSection = camSection;
@@ -462,7 +682,7 @@ public class HudBridgeService extends Service {
     private final BroadcastReceiver aaReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent == null) {
+            if (intent == null || sender == null || !sender.getConfigSnapshot().enabled) {
                 return;
             }
             String action = intent.getAction();
@@ -471,14 +691,38 @@ public class HudBridgeService extends Service {
                 boolean live = intent.getBooleanExtra("live", false);
                 String dir = intent.getStringExtra("dir");
                 int distM = intent.getIntExtra("dist_m", 0);
+                String nextDir = intent.getStringExtra("next_dir");
+                int nextDistM = intent.getIntExtra("next_dist_m", 0);
+                String thirdDir = intent.getStringExtra("third_dir");
+                int thirdDistM = intent.getIntExtra("third_dist_m", 0);
                 aaLive = live;
                 aaDir = (live && dir != null && dir.length() > 0) ? dir : "NONE";
                 aaDistM = live ? Math.max(0, distM) : 0;
+                aaNextDir = (live && nextDir != null && nextDir.length() > 0) ? nextDir : "NONE";
+                aaNextDistM = (live && !"NONE".equals(aaNextDir)) ? Math.max(0, nextDistM) : 0;
+                aaThirdDir = (live && thirdDir != null && thirdDir.length() > 0) ? thirdDir : "NONE";
+                aaThirdDistM = (live && !"NONE".equals(aaThirdDir)) ? Math.max(0, thirdDistM) : 0;
                 aaTbtMs = live ? now : 0L;
             } else if (ACTION_AA_LANES.equals(action)) {
                 String json = intent.getStringExtra("lanes_json");
                 aaLanesJson = json != null ? json : "";
                 aaLanesMs = aaLanesJson.length() > 0 ? now : 0L;
+            } else if (ACTION_AA_ENDED.equals(action)) {
+                aaLive = false;
+                aaNextDir = "NONE";
+                aaNextDistM = 0;
+                aaThirdDir = "NONE";
+                aaThirdDistM = 0;
+                lastSysAaConnected = false;
+                Handler h = workerHandler;
+                if (h != null) {
+                    h.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            maybeScheduleAaReconnect("AA_ENDED 브로드캐스트");
+                        }
+                    });
+                }
             }
         }
     };
@@ -486,7 +730,7 @@ public class HudBridgeService extends Service {
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent == null || sender == null) {
+            if (intent == null || sender == null || !sender.getConfigSnapshot().enabled) {
                 return;
             }
             String action = intent.getAction();
@@ -494,6 +738,9 @@ public class HudBridgeService extends Service {
             if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
                 sender.getUsbHost().onDeviceDetached(dev);
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                if (dev == null || sender.getUsbHost().isWhitelistedS9(dev)) {
+                    lastS9UsbEventMs = SystemClock.elapsedRealtime();
+                }
                 Handler h = workerHandler;
                 if (h != null) {
                     h.post(new Runnable() {
@@ -535,6 +782,7 @@ public class HudBridgeService extends Service {
             IntentFilter filter = new IntentFilter();
             filter.addAction(ACTION_AA_TBT);
             filter.addAction(ACTION_AA_LANES);
+            filter.addAction(ACTION_AA_ENDED);
             registerReceiver(aaReceiver, filter);
         } catch (Throwable ignored) {
         }
@@ -574,6 +822,7 @@ public class HudBridgeService extends Service {
         }
         if (workerHandler != null) {
             workerHandler.removeCallbacks(tickRunnable);
+            workerHandler.removeCallbacks(aaReconnectRunnable);
         }
         if (workerThread != null) {
             try {
@@ -610,7 +859,9 @@ public class HudBridgeService extends Service {
                 sender.loadConfig(false);
                 HudSender.Config cfg = sender.getConfigSnapshot();
                 if (!cfg.enabled) {
-                    delayMs = 2000L;
+                    sender.getUsbHost().setHudModeEnabled(false);
+                    stopSelf();
+                    return;
                 } else {
                     delayMs = runCycle(cfg);
                 }
@@ -651,10 +902,26 @@ public class HudBridgeService extends Service {
             pollVehicleHud();
         }
 
+        // 2.5) Observe Wireless AA connection transitions for bounded auto-reconnect
+        boolean curSysAa = "1".equals(getSysProp("sys.evl.aa")) || aaLive;
+        if (curSysAa) {
+            if (aaReconnectScheduled || aaReconnectAttempt > 0) {
+                cancelAaReconnect("무선 AA 재연결 성공");
+            }
+            lastSysAaConnected = true;
+        } else if (lastSysAaConnected) {
+            lastSysAaConnected = false;
+            maybeScheduleAaReconnect("sys.evl.aa=0 감지");
+        }
+
         int speedKmh;
         String source;
         String dir;
         int distM;
+        String nextDir = "NONE";
+        int nextDistM = 0;
+        String thirdDir = "NONE";
+        int thirdDistM = 0;
         int camLimit;
         int camDistM;
         boolean camSection;
@@ -665,6 +932,10 @@ public class HudBridgeService extends Service {
             source = "SIM(고정)";
             dir = simDir;
             distM = simDistM;
+            nextDir = simNextDir;
+            nextDistM = simNextDistM;
+            thirdDir = simThirdDir;
+            thirdDistM = simThirdDistM;
             camLimit = simCamLimit;
             camDistM = simCamDistM;
             camSection = simCamSection;
@@ -680,6 +951,10 @@ public class HudBridgeService extends Service {
                 speedKmh = Math.round(lerp(0f, 62f, t));
                 dir = "STRAIGHT";
                 distM = Math.round(lerp(450f, 340f, t));
+                nextDir = "RIGHT";
+                nextDistM = 500;
+                thirdDir = "LEFT";
+                thirdDistM = 1200;
                 camLimit = 0;
                 camDistM = 0;
                 camSection = false;
@@ -691,6 +966,10 @@ public class HudBridgeService extends Service {
                         : Math.round(lerp(74f, 48f, (t - 0.5f) / 0.5f));
                 dir = "RIGHT";
                 distM = Math.round(lerp(340f, 150f, t));
+                nextDir = "LEFT";
+                nextDistM = 220;
+                thirdDir = "SLIGHT_RIGHT";
+                thirdDistM = 850;
                 camLimit = 50;
                 camDistM = Math.round(lerp(350f, 30f, t));
                 camSection = true;
@@ -702,12 +981,20 @@ public class HudBridgeService extends Service {
                     speedKmh = Math.round(lerp(48f, 28f, u));
                     dir = "RIGHT";
                     distM = Math.round(lerp(150f, 10f, u));
+                    nextDir = "LEFT";
+                    nextDistM = 220;
+                    thirdDir = "SLIGHT_RIGHT";
+                    thirdDistM = 850;
                     lanesJson = SCENARIO_LANES_RIGHT;
                 } else {
                     float u = (t - 0.55f) / 0.45f;
                     speedKmh = Math.round(lerp(28f, 55f, u));
                     dir = "LEFT";
                     distM = Math.round(lerp(220f, 140f, u));
+                    nextDir = "SLIGHT_RIGHT";
+                    nextDistM = 400;
+                    thirdDir = "DEST";
+                    thirdDistM = 950;
                     lanesJson = SCENARIO_LANES_LEFT;
                 }
                 camLimit = 0;
@@ -720,6 +1007,10 @@ public class HudBridgeService extends Service {
                         : Math.round(lerp(68f, 42f, (t - 0.45f) / 0.55f));
                 dir = "LEFT";
                 distM = Math.round(lerp(140f, 15f, t));
+                nextDir = "SLIGHT_RIGHT";
+                nextDistM = 400;
+                thirdDir = "DEST";
+                thirdDistM = 950;
                 camLimit = 60;
                 camDistM = Math.round(lerp(240f, 40f, t));
                 camSection = false;
@@ -729,6 +1020,10 @@ public class HudBridgeService extends Service {
                 speedKmh = Math.round(lerp(42f, 0f, t));
                 dir = "NONE";
                 distM = 0;
+                nextDir = "NONE";
+                nextDistM = 0;
+                thirdDir = "NONE";
+                thirdDistM = 0;
                 camLimit = 0;
                 camDistM = 0;
                 camSection = false;
@@ -743,14 +1038,26 @@ public class HudBridgeService extends Service {
             source = "NONE";
             dir = "NONE";
             distM = 0;
+            nextDir = "NONE";
+            nextDistM = 0;
+            thirdDir = "NONE";
+            thirdDistM = 0;
             if (aaTbtFresh) {
                 source = "AA";
                 dir = aaDir;
                 distM = aaDistM;
+                nextDir = aaNextDir;
+                nextDistM = aaNextDistM;
+                thirdDir = aaThirdDir;
+                thirdDistM = aaThirdDistM;
             } else if (stockTbtFresh) {
                 source = "STOCK";
                 dir = stockTbtDir;
                 distM = stockTbtDistM;
+                nextDir = stockNextDir;
+                nextDistM = stockNextDistM;
+                thirdDir = stockThirdDir;
+                thirdDistM = stockThirdDistM;
             }
 
             boolean aaLanesFresh = aaLanesMs > 0L && (now - aaLanesMs) <= STALE_MS && aaLanesJson.length() > 2;
@@ -789,13 +1096,17 @@ public class HudBridgeService extends Service {
         lastSource = source;
         lastDir = dir;
         lastDistM = distM;
+        lastNextDir = nextDir;
+        lastNextDistM = nextDistM;
+        lastThirdDir = thirdDir;
+        lastThirdDistM = thirdDistM;
         lastCamLimit = camLimit;
         lastCamDistM = camDistM;
         lastCamSection = camSection;
         lastLanesJson = lanesJson;
 
         sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                vehTurnSignal, vehBcwLeft, vehBcwRight);
+                vehTurnSignal, vehBcwLeft, vehBcwRight, nextDir, nextDistM, thirdDir, thirdDistM);
 
         if (sender.isUsbConnected() || curSimMode != SIM_OFF) {
             int clampedHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, cfg.hz));
@@ -845,6 +1156,14 @@ public class HudBridgeService extends Service {
                         stockTbtDir = val.length() > 0 ? val : "NONE";
                     } else if ("tbtDistM".equals(k)) {
                         stockTbtDistM = parseIntSafe(val, 0);
+                    } else if ("nextDir".equals(k)) {
+                        stockNextDir = val.length() > 0 ? val : "NONE";
+                    } else if ("nextDistM".equals(k)) {
+                        stockNextDistM = parseIntSafe(val, 0);
+                    } else if ("thirdDir".equals(k)) {
+                        stockThirdDir = val.length() > 0 ? val : "NONE";
+                    } else if ("thirdDistM".equals(k)) {
+                        stockThirdDistM = parseIntSafe(val, 0);
                     } else if ("tbtAgeMs".equals(k)) {
                         stockTbtAgeMs = parseLongSafe(val, -1L);
                     } else if ("camDistM".equals(k)) {

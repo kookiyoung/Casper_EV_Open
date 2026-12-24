@@ -25,7 +25,7 @@ import java.io.ByteArrayOutputStream;
 /**
  * Admin-only S9 HUD live monitor, hud.conf editor, and simulation preset screen.
  * - Suppresses soft keyboard auto-popup (SOFT_INPUT_STATE_ALWAYS_HIDDEN).
- * - Reserves left margin (dp(72)) for the persistent floating dock.
+ * - Reserves left margin (OverlayDockService.DOCK_WIDTH_DP + 4 (84dp)) for the persistent floating dock.
  */
 public class HudTestActivity extends Activity {
 
@@ -40,8 +40,12 @@ public class HudTestActivity extends Activity {
     private TextView simStatusTv;
     private Button enabledBtn;
     private Button hzBtn;
+    private Button idMatchBtn;
+    private Button aaReconnectBtn;
     private Button scenarioBtn;
     private boolean cfgEnabled = true;
+    private boolean cfgIdMatch = true;
+    private boolean cfgAaReconnect = true;
     private int cfgHz = HudSender.DEFAULT_HZ;
     private byte[] cachedSimArt;
 
@@ -87,12 +91,14 @@ public class HudTestActivity extends Activity {
 
         HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(this);
         cfgEnabled = snap.enabled;
+        cfgIdMatch = snap.idMatchRequired;
+        cfgAaReconnect = snap.aaAutoReconnect;
         cfgHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, snap.hz));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0A0F1A);
-        root.setPadding(dp(72), dp(14), dp(18), dp(14));
+        root.setPadding(dp(OverlayDockService.DOCK_WIDTH_DP + 4), dp(14), dp(18), dp(14));
         root.setFocusableInTouchMode(true);
 
         // Header
@@ -172,12 +178,36 @@ public class HudTestActivity extends Activity {
                 saveConf();
             }
         });
+        LinearLayout safetyRow = new LinearLayout(this);
+        safetyRow.setOrientation(LinearLayout.HORIZONTAL);
+        idMatchBtn = makeBtn("", 0xFF065F46, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgIdMatch = !cfgIdMatch;
+                updateToggleLabels();
+                saveConf();
+            }
+        });
+        aaReconnectBtn = makeBtn("", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgAaReconnect = !cfgAaReconnect;
+                updateToggleLabels();
+                saveConf();
+            }
+        });
         updateToggleLabels();
         toggleRow.addView(enabledBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
         LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
         trLp.leftMargin = dp(8);
         toggleRow.addView(hzBtn, trLp);
         confBox.addView(toggleRow, marginTop(8));
+
+        safetyRow.addView(idMatchBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        srLp.leftMargin = dp(8);
+        safetyRow.addView(aaReconnectBtn, srLp);
+        confBox.addView(safetyRow, marginTop(8));
 
         LinearLayout usbRow = new LinearLayout(this);
         usbRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -188,7 +218,7 @@ public class HudTestActivity extends Activity {
                 updateLiveView();
             }
         });
-        Button usbScanBtn = makeBtn("USB 장치 스캔 (04e8)", 0xFF1E3A5F, Color.WHITE, new View.OnClickListener() {
+        Button usbScanBtn = makeBtn("USB 장치 스캔 (ID 대조)", 0xFF1E3A5F, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 setStatus(HudBridgeService.inspectUsbDevices(HudTestActivity.this));
@@ -211,7 +241,7 @@ public class HudTestActivity extends Activity {
         });
         confBox.addView(camLabBtn, marginTopHeight(8, dp(42)));
 
-        TextView calHdr = makeSectionTitle("속도 보정 (등속 GPS 자동 수집 · 개발자 적용)");
+        TextView calHdr = makeSectionTitle("속도 자동 보정 (차량 tx=33 × GPS 자동 학습 · 터널/튐 차단)");
         confBox.addView(calHdr, marginTop(10));
 
         calTv = new TextView(this);
@@ -224,17 +254,17 @@ public class HudTestActivity extends Activity {
 
         LinearLayout calRow1 = new LinearLayout(this);
         calRow1.setOrientation(LinearLayout.HORIZONTAL);
-        Button applyScaleBtn = makeBtn("배율 보정 적용", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+        Button applyScaleBtn = makeBtn("자동 보정 ON", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                setStatus(SpeedCalibrator.get(HudTestActivity.this).applyCollectedScale());
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).enableAutoCalibration());
                 updateLiveView();
             }
         });
-        Button applyOffBtn = makeBtn("고정 오프셋 적용", 0xFF0284C7, Color.WHITE, new View.OnClickListener() {
+        Button applyOffBtn = makeBtn("보정 해제 (1.0×)", 0xFF475569, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                setStatus(SpeedCalibrator.get(HudTestActivity.this).applyCollectedOffset());
+                setStatus(SpeedCalibrator.get(HudTestActivity.this).disableCalibration());
                 updateLiveView();
             }
         });
@@ -260,14 +290,7 @@ public class HudTestActivity extends Activity {
                 updateLiveView();
             }
         });
-        Button disableCalBtn = makeBtn("보정 해제", 0xFF475569, Color.WHITE, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                setStatus(SpeedCalibrator.get(HudTestActivity.this).disableCalibration());
-                updateLiveView();
-            }
-        });
-        Button resetCalBtn = makeBtn("샘플 초기화", 0xFF7F1D1D, Color.WHITE, new View.OnClickListener() {
+        Button resetCalBtn = makeBtn("보정 초기화 (1.0×)", 0xFF7F1D1D, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 setStatus(SpeedCalibrator.get(HudTestActivity.this).resetSamples());
@@ -278,10 +301,7 @@ public class HudTestActivity extends Activity {
         LinearLayout.LayoutParams c2b = new LinearLayout.LayoutParams(0, dp(34), 0.9f);
         c2b.leftMargin = dp(4);
         calRow2.addView(plusBtn, c2b);
-        LinearLayout.LayoutParams c2c = new LinearLayout.LayoutParams(0, dp(34), 1.0f);
-        c2c.leftMargin = dp(4);
-        calRow2.addView(disableCalBtn, c2c);
-        LinearLayout.LayoutParams c2d = new LinearLayout.LayoutParams(0, dp(34), 1.1f);
+        LinearLayout.LayoutParams c2d = new LinearLayout.LayoutParams(0, dp(34), 1.4f);
         c2d.leftMargin = dp(4);
         calRow2.addView(resetCalBtn, c2d);
         confBox.addView(calRow2, marginTop(6));
@@ -340,11 +360,12 @@ public class HudTestActivity extends Activity {
             }
         }), marginTopHeight(6, dp(38)));
 
-        simBox.addView(makeBtn("4차로 안내 (좌 / 좌+직 추천 · 고정 20Hz)", 0xFF1D4ED8, Color.WHITE, new View.OnClickListener() {
+        simBox.addView(makeBtn("4차로 + 1/2/3차 안내 (고정 20Hz)", 0xFF1D4ED8, Color.WHITE, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                HudBridgeService.startStaticSimulation(HudTestActivity.this, "4차로 안내", 60, "LEFT", 120, 60, 250, false, SIM_LANES_4);
-                setStatus("20Hz 지속 송신 중: 4차로 안내 + LEFT 120m");
+                HudBridgeService.startStaticSimulation(HudTestActivity.this, "4차로+1/2/3차", 60, "LEFT", 100, 60, 250, false, SIM_LANES_4,
+                        "RIGHT", 500, "SLIGHT_LEFT", 1200);
+                setStatus("20Hz 지속 송신 중: 4차로 + LEFT 100m → RIGHT 500m → SLIGHT_LEFT 1.2km");
                 updateLiveView();
             }
         }), marginTopHeight(6, dp(38)));
@@ -402,7 +423,15 @@ public class HudTestActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        HudBridgeService.start(this);
+        HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(this);
+        cfgEnabled = snap.enabled;
+        cfgHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, snap.hz));
+        cfgIdMatch = snap.idMatchRequired;
+        cfgAaReconnect = snap.aaAutoReconnect;
+        updateToggleLabels();
+        if (cfgEnabled) {
+            HudBridgeService.start(this);
+        }
         uiHandler.removeCallbacks(refreshTask);
         uiHandler.post(refreshTask);
     }
@@ -415,21 +444,31 @@ public class HudTestActivity extends Activity {
 
     private void updateToggleLabels() {
         if (enabledBtn != null) {
-            enabledBtn.setText(cfgEnabled ? "송신: ON" : "송신: OFF");
+            enabledBtn.setText(cfgEnabled ? "HUD 모드: ON" : "HUD 모드: OFF");
             enabledBtn.setBackgroundDrawable(btnBg(cfgEnabled ? 0xFF065F46 : 0xFF475569, 0x44FFFFFF, 8));
         }
         if (hzBtn != null) {
             hzBtn.setText("주기: " + cfgHz + " Hz");
         }
+        if (idMatchBtn != null) {
+            idMatchBtn.setText(cfgIdMatch ? "ID 일치 후 송신: ON" : "ID 일치 후 송신: OFF");
+            idMatchBtn.setBackgroundDrawable(btnBg(cfgIdMatch ? 0xFF065F46 : 0xFFB45309, 0x44FFFFFF, 8));
+        }
+        if (aaReconnectBtn != null) {
+            aaReconnectBtn.setText(cfgAaReconnect ? "무선 AA 재연결: ON" : "무선 AA 재연결: OFF");
+            aaReconnectBtn.setBackgroundDrawable(btnBg(cfgAaReconnect ? 0xFF0E7490 : 0xFF475569, 0x44FFFFFF, 8));
+        }
     }
 
     private void saveConf() {
-        boolean ok = HudBridgeService.saveConfig(this, cfgEnabled, cfgHz);
+        boolean ok = HudBridgeService.saveConfig(this, cfgEnabled, cfgHz, cfgIdMatch, cfgAaReconnect);
         if (ok) {
-            if (cfgEnabled) {
-                HudBridgeService.start(this);
+            if (!cfgEnabled) {
+                setStatus("HUD 모드 OFF 저장됨 (USB 화이트/블랙리스트 미적용 · 송신 중지)");
+            } else {
+                setStatus("설정 저장 완료 (HUD=ON, " + cfgHz + "Hz, ID게이트="
+                        + (cfgIdMatch ? "ON" : "OFF") + ", AA재연결=" + (cfgAaReconnect ? "ON" : "OFF") + ")");
             }
-            setStatus("USB 직결 설정 저장 완료 (" + (cfgEnabled ? "ON" : "OFF") + ", " + cfgHz + "Hz)");
         } else {
             setStatus("설정 저장 실패");
         }
@@ -458,11 +497,29 @@ public class HudTestActivity extends Activity {
                 + " · 방향지시:" + (s.turnSignal != null ? s.turnSignal : "NONE");
         String vidPidStr = (s.usbVidPid != null && s.usbVidPid.length() > 0) ? s.usbVidPid : "미연결";
         String epStr = (s.usbEndpointInfo != null && s.usbEndpointInfo.length() > 0) ? s.usbEndpointInfo : "미선택";
+        String matchLabel;
+        if (s.idMatchState == HudUsbHost.ID_MATCH_OK) {
+            matchLabel = "일치 (Matched)";
+        } else if (s.idMatchState == HudUsbHost.ID_MATCH_MISMATCH) {
+            matchLabel = "스캔 ID 불일치 - 송신 차단됨";
+        } else {
+            matchLabel = "연결 안 됨";
+        }
+        String subTbt = "";
+        if (s.nextDir != null && s.nextDir.length() > 0 && !"NONE".equals(s.nextDir)) {
+            subTbt += "  ·  2차: " + s.nextDir + "/" + s.nextDistM + "m";
+        }
+        if (s.thirdDir != null && s.thirdDir.length() > 0 && !"NONE".equals(s.thirdDir)) {
+            subTbt += "  ·  3차: " + s.thirdDir + "/" + s.thirdDistM + "m";
+        }
         liveTv.setText("서비스: " + (s.running ? "실행 중" : "중지") + "  ·  송신: " + (s.enabled ? "ON" : "OFF") + "  ·  " + s.hz + "Hz" + simSuffix
                 + "\n연결: " + (s.usbConnected ? "직결됨 (" + s.usbStatus + ")" : s.usbStatus)
-                + "\nVID:PID: " + vidPidStr + "  ·  인터페이스/EP: " + epStr
+                + "\nID 검증: " + matchLabel + " [게이트 " + (s.idMatchRequired ? "ON" : "OFF") + "]"
+                + "\n목표: " + s.targetIdSummary + "  |  감지: " + s.detectedIdSummary
+                + "\nVID:PID: " + vidPidStr + "  ·  EP: " + epStr
                 + "\nTX: " + s.txCount + "건 (seq=" + s.seq + ")  ·  연속 에러: " + s.usbConsecutiveErrors + "/" + HudUsbHost.MAX_CONSECUTIVE_ERRORS + " (누적 " + s.txErrors + ")"
-                + "\n속도: " + s.speedKmh + " km/h (원본 " + s.rawSpeedKmh + " / " + s.speedSource + ")  ·  소스: " + s.activeSource + "  ·  TBT: " + s.dir + " / " + s.distM + " m"
+                + "\n무선 AA: " + (s.aaConnected ? "연결됨" : "미연결") + " · 자동재연결: " + (s.aaAutoReconnect ? "ON" : "OFF") + " (" + s.aaReconnectStatus + ")"
+                + "\n속도: " + s.speedKmh + " km/h (원본 " + s.rawSpeedKmh + " / " + s.speedSource + ")  ·  소스: " + s.activeSource + "  ·  TBT: " + s.dir + " / " + s.distM + " m" + subTbt
                 + "\n카메라: " + s.camLimit + " km/h / " + s.camDistM + " m" + (s.camSection ? " [구간]" : "")
                 + "\n차로: " + (laneInfo.length() > 48 ? laneInfo.substring(0, 48) + "..." : laneInfo)
                 + "\nCAN: " + gearSas
@@ -473,11 +530,12 @@ public class HudTestActivity extends Activity {
                     : "수신 대기";
             String curCal = s.calEnabled
                     ? String.format("ON (×%.4f %+.1f km/h)", Float.valueOf(s.calScale), Float.valueOf(s.calOffset))
-                    : "OFF (원본 계기판 속도)";
-            calTv.setText(String.format("원본: %d km/h · GPS: %s · 출력: %d km/h\n현재 보정: %s\n등속 수집: %d건 (권장 배율 ×%.4f / 평균차 %+.1f km/h)\n%s",
+                    : "OFF (1.0× 원본 tx=33)";
+            String stStr = (s.calGpsStatus != null && s.calGpsStatus.length() > 0) ? s.calGpsStatus : "대기 중";
+            calTv.setText(String.format("차량 원본(tx=33): %d km/h · GPS: %s · 최종 출력: %d km/h\n자동 보정: %s · 상태: %s\n등속 학습: %d건 (누적 평균 ×%.4f)\n%s",
                     Integer.valueOf(s.rawSpeedKmh), gpsStr, Integer.valueOf(s.speedKmh),
-                    curCal, Integer.valueOf(s.calSampleCount), Float.valueOf(s.calRecScale),
-                    Float.valueOf(s.calRecOffset), s.calBandSummary));
+                    curCal, stStr, Integer.valueOf(s.calSampleCount), Float.valueOf(s.calRecScale),
+                    s.calBandSummary));
         }
     }
 

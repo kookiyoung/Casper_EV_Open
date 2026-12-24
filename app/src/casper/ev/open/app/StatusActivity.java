@@ -77,6 +77,8 @@ public class StatusActivity extends Activity {
     Button D;
     Button D0;
     TextView E0;
+    Button hudModeBtn;
+    TextView hudModeStatusTv;
     LinearLayout F;
     List F0;
     TextView G;
@@ -2431,6 +2433,25 @@ public class StatusActivity extends Activity {
         linearLayout6.addView(i13);
         linearLayout6.addView(this.u);
         linearLayout5.addView(linearLayout6, s(true));
+        this.hudModeBtn = r("");
+        this.hudModeStatusTv = V(16.0f, L0, false, 1);
+        linearLayout5.addView(
+                e("S9 HUD 모드", "끄면 HUD 송신 · USB 화이트/블랙리스트 · 무선 AA 개입을 모두 비활성화", this.hudModeBtn, 76, 40, this.hudModeStatusTv),
+                s(true));
+        this.hudModeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !HudBridgeService.isEnabled(StatusActivity.this);
+                HudBridgeService.setHudModeEnabled(StatusActivity.this, next);
+                StatusActivity.this.refreshHudModeToggle();
+                if (StatusActivity.this.u != null) {
+                    StatusActivity.this.u.setText(next
+                            ? "S9 HUD 모드 켜짐 (USB 필터 · 20Hz 송신 활성)"
+                            : "S9 HUD 모드 꺼짐 (USB 화이트/블랙리스트 미적용 · 순정 동작)");
+                }
+            }
+        });
+        refreshHudModeToggle();
         Button hudOpenBtn = r("열기");
         g1(hudOpenBtn, 1);
         hudOpenBtn.setTextSize(2, 18.0f);
@@ -2617,6 +2638,21 @@ public class StatusActivity extends Activity {
         this.z0 = true;
         this.f74a.post(this.A0);
         l();
+        refreshHudModeToggle();
+    }
+
+    void refreshHudModeToggle() {
+        if (this.hudModeBtn == null) {
+            return;
+        }
+        boolean on = HudBridgeService.isEnabled(this);
+        h1(this.hudModeBtn, on);
+        if (this.hudModeStatusTv != null) {
+            this.hudModeStatusTv.setText(on
+                    ? "ON · S9 USB 필터(1d74 차단 · 1d6b:0104) 및 20Hz 송신 활성"
+                    : "OFF · 순정 USB 동작 (화이트/블랙리스트 미적용 · 송신 중지)");
+            this.hudModeStatusTv.setTextColor(on ? 0xFF4ADE80 : M0);
+        }
     }
 
     View p() {

@@ -1,4 +1,4 @@
-# Casper EV Open 1.22 (GNU AGPL-3.0)
+# Casper EV Open 1.223 (GNU AGPL-3.0)
 
 현대 캐스퍼 일렉트릭(`AX1EV.KOR 260902`, Gen5W 헤드유닛)용 오픈소스 차량 제어·정보 및 무선 CarPlay/Android Auto 통합 프로젝트입니다.  
 로컬 PC(Windows/Linux/macOS)에서 모든 모듈(`CasperEVOpen.apk`, `casper-ev-open-vehicle.zip`, `casper.ev.open.zip`)과 USB 설치 번들을 직접 빌드·서명·검증할 수 있습니다.
@@ -37,9 +37,44 @@ python scripts/build-all.py
 - `out/casper-ev-open-vehicle.zip` (HMG-API 서명 완료)
 - `out/CasperEVOpen.apk` (Android 4.4.2 / API 19, KitKat v1 JAR 서명 완료)
 - `out/casper.ev.open.zip` (NEMESIS 패키지, POSIX 권한 및 LF 줄바꿈 보장)
-- `out/Casper-EV-Open-1.22/` 및 `out/Casper-EV-Open-1.22.zip` (USB 배포 번들 + `SHA256SUMS.txt`)
+- `out/Casper-EV-Open-1.223/` 및 `out/Casper-EV-Open-1.223.zip` (USB 배포 번들 + `SHA256SUMS.txt`)
 
 > 서명 키는 최초 빌드 시 `keys/` 폴더에 로컬 개발용 키로 자동 생성되며 `.gitignore`에 의해 Git에 커밋되지 않습니다.
+
+## 주요 변경 내역 (v1.223)
+
+- **순수 USB CDC-ACM (`1d6b:0104`) 단방향 L2 직결 (무선 AA 무간섭)**
+  - `HudUsbHost.java` / `HudBridgeService.java`: Gen5W 내장 모뎀(`VID 0x1d74`) 블랙리스트 차단, `1d6b:0104` / `ProductName="Casper-S9-HUD"` **ID 일치 안전 게이트**, 관리자 HUD 모드 ON/OFF(OFF 시 USB 화이트/블랙리스트 미적용), 20Hz 단방향 L2 CRC16-CCITT 프레임 송신 및 무선 AA 끊김 감지 시 자동 재연결 옵션(최대 3회·10초 간격 가드)
+- **1차 · 2차 · 3차 연속 내비 안내(TBT) 파싱 및 HUD 전송**
+  - `AaTurns.java` / `AaTurnsFit.java` (`wireless-mod`): `ahead[0]`/`ahead[1]`를 `next_dir`/`next_dist_m`, `third_dir`/`third_dist_m`로 추출·브로드캐스트
+  - `J0.java` (`vehicle-mod`): `updateTBTSubInfo*` / `updateTPTurnList*` 훅에서 순정 내비 2차·3차 안내를 `op=11`로 전달
+  - `HudSender.java` / `HudBridgeService.java` / `HudTestActivity.java`: 텔레메트리 JSON·LiveSnapshot·주행 시나리오·프리셋에 1/2/3차 안내 연동
+- **단일 보정 속도 체계 (`SpeedCalibrator.java`)**
+  - 2배로 스케일링되던 `vehicle-mod op=13` 경로를 제거하고 실차 검증된 `ISystemService tx=33` 단일 차량 속도 소스로 복원
+  - 출력 `[0, 399]` 하한·상한 보장(0 미만 차단), 터널/교량 GPS 튐·지연 방어(정확도·신선도·가속 스파이크·터널 복귀 비율 `[0.88, 1.15]`·등속 샘플·EMA/slew 제한) 자동 보정 계수 기본 활성화
+- **좌측 오버레이 독 Android Auto 레일 핏 확장 (`OverlayDockService.java`)**
+  - 실차 화면 비율 측정 기반으로 독 폭 `68 dp → 80 dp` (`+17.6%`) 확장(AA 좌측 내비 레일 정합 및 하단 9점 앱 서랍 아이콘 중앙 정렬, `safeH` 하단 여유 유지)
+  - 뒤쪽 AA 시계(`12:59`)·상태 아이콘 비침 방지를 위해 불투명도 상향(`0xFA0A0F18` / 버튼 `0xE6141C2B`), 아이콘 `36 dp → 40 dp`, 라벨 `10f → 11f` 조정
+  - `HudTestActivity.java`(`84 dp`) · `YouTubeFallbackActivity.java`(`86 dp`) 좌측 여백 동기화
+
+## 향후 확장 가능성: 비루팅 스마트폰 HUD 무선 연동 (외장 USB-to-BLE 브리지)
+
+현재 실차 검증된 **순수 USB CDC-ACM(`/dev/ttyGS0`) 직결 방식**은 메인폰의 무선 Android Auto 간섭을 완전히 제거하지만, HUD 스마트폰 측에서 `DR-daemon` 중지·`sys.usb.configfs=2`·`android0/functions=acm` 전환이 필요해 **루팅(`su`)이 필수**입니다.
+
+향후 **비루팅 스마트폰(또는 범용 Android/iOS 기기)**으로 확장할 경우, Gen5W 내장 블루투스를 건드리지 않고 외장 USB 시리얼-BLE 브리지 모듈을 두는 아키텍처를 후보로 검토합니다.
+
+```text
+[메인폰]      ◀── 무선 AA / 통화 ──▶  [Gen5W 내장 BT + Wi-Fi]          (순정 그대로 유지)
+[Gen5W USB]   ──(USB 시리얼 20Hz)──▶  [외장 모듈 (ESP32-C3/S3 등)]  ──(BLE Notify)──▶  [비루팅 HUD 스마트폰]
+```
+
+- **기대 장점**
+  - **기존 프로토콜 재사용**: Gen5W는 외장 모듈을 블루투스 어댑터가 아닌 기존 `HudSender` USB 시리얼 장치로만 취급(대상 VID:PID만 화이트리스트 추가)
+  - **무선 AA / 통화 간섭 0%**: Gen5W 내장 BT·Wi-Fi·AOA 스택을 전혀 건드리지 않음
+  - **비루팅 폰 호환 & 배선 자유도**: 표준 BLE 권한만으로 20Hz 수신(`~7 KB/s`) 가능, HUD 폰은 별도 전원만 연결해 대시보드 배치 자유
+- **비추천 대안 (검토 메모)**
+  - **PC용 일반 USB BT 동글(HCI)**: Android 4.4.2 Bluedroid 스택이 내장 BT 어댑터 1개에 고정되어 추가 BT 장치로 인식 불가
+  - **Gen5W 내장 BT 2대 멀티 연결**: 순정 `btcm` 1대 관리 정책·무선 AA/HFP 간섭, Android 4.4.2(API 19) BLE Peripheral 미지원, Bluedroid 동시 운용 안정성 리스크
 
 ## 주요 변경 내역 (v1.22)
 
@@ -72,7 +107,7 @@ python scripts/build-all.py
 
 ## 라이선스 및 출처
 
-- **Casper EV Open 1.22**: GNU AGPL-3.0 (`LICENSE` 전문 및 `LICENSE.txt` 참조) — 비공식 오픈소스 프로젝트
+- **Casper EV Open 1.223**: GNU AGPL-3.0 (`LICENSE` 전문 및 `LICENSE.txt` 참조) — 비공식 오픈소스 프로젝트
 - **참고 및 기반**: 본 프로젝트는 `CS EV-Link 1.4` (GNU AGPL-3.0)의 패키지 구조와 UX 형태를 참고하여 재구성하고, 캐스퍼 일렉트릭 실차 검증 및 자체 기능(주행 로그, 테마, 앰비언트 연동, S9 HUD 연동 등)을 더해 독립적으로 발전시킨 비공식 오픈소스 프로젝트입니다(원 배포자와 무관).
 - **Danpung (단풍) 참고**: 좌측 고정 오버레이 독 및 무선 Android Auto 전환 UX 설계 과정에서 [WSLE816/Danpung](https://github.com/WSLE816/Danpung) (`v0.9.9-r5`)의 아키텍처 패턴을 참고했습니다.
 - **HMG-API 1.1.0 & hmgapi-wireless-cp-aa**: GNU AGPL-3.0 (외부 공개 업스트림 프로젝트)

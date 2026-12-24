@@ -116,6 +116,10 @@ final class AaTurns implements AaTbt {
     String lastHudTbtSig = "";
     long lastHudTbtMs = 0L;
     String lastHudLanesJson = null;
+    String hudNextDir = "NONE";
+    int hudNextDistM = 0;
+    String hudThirdDir = "NONE";
+    int hudThirdDistM = 0;
     final String[] aheadName = new String[3];
     final int[] aheadEv = new int[3];
     final int[] aheadSide = new int[3];
@@ -328,8 +332,12 @@ final class AaTurns implements AaTbt {
         try {
             String dir = live ? mapHudDir(this.event, this.turnSide) : "NONE";
             int distM = live ? Math.max(0, this.hudDistMeters) : 0;
+            String nextDir = (live && this.hudNextDir != null && this.hudNextDir.length() > 0) ? this.hudNextDir : "NONE";
+            int nextDistM = (live && !"NONE".equals(nextDir)) ? Math.max(0, this.hudNextDistM) : 0;
+            String thirdDir = (live && this.hudThirdDir != null && this.hudThirdDir.length() > 0) ? this.hudThirdDir : "NONE";
+            int thirdDistM = (live && !"NONE".equals(thirdDir)) ? Math.max(0, this.hudThirdDistM) : 0;
             String roadStr = (live && this.road != null) ? this.road : "";
-            String sig = live + "|" + dir + "|" + distM;
+            String sig = live + "|" + dir + "|" + distM + "|" + nextDir + "|" + nextDistM + "|" + thirdDir + "|" + thirdDistM;
             long nowMs = SystemClock.elapsedRealtime();
             if (sig.equals(this.lastHudTbtSig) && (nowMs - this.lastHudTbtMs) < 1000L) {
                 return;
@@ -342,6 +350,10 @@ final class AaTurns implements AaTbt {
             intent.putExtra("live", live);
             intent.putExtra("dir", dir);
             intent.putExtra("dist_m", distM);
+            intent.putExtra("next_dir", nextDir);
+            intent.putExtra("next_dist_m", nextDistM);
+            intent.putExtra("third_dir", thirdDir);
+            intent.putExtra("third_dist_m", thirdDistM);
             intent.putExtra("road", roadStr);
             this.context.sendBroadcast(intent);
         } catch (Throwable unused) {
@@ -442,6 +454,12 @@ final class AaTurns implements AaTbt {
         if (i2 == EV_AHEAD_END) {
             if (i4 > 0) {
                 sendAhead(Math.min(i4, 3));
+            } else {
+                this.hudNextDir = "NONE";
+                this.hudNextDistM = 0;
+                this.hudThirdDir = "NONE";
+                this.hudThirdDistM = 0;
+                broadcastHudTbt(this.navLive && !this.focusNative);
             }
         } else {
             if (i2 >= EV_AHEAD && i2 < EV_AHEAD_END) {
@@ -612,6 +630,10 @@ final class AaTurns implements AaTbt {
         this.unit = UNKNOWN;
         this.displayType = UNKNOWN;
         this.direction = UNKNOWN;
+        this.hudNextDir = "NONE";
+        this.hudNextDistM = 0;
+        this.hudThirdDir = "NONE";
+        this.hudThirdDistM = 0;
     }
 
     @Override // hmgapi.mods.wireless.AaTbt
@@ -932,6 +954,10 @@ final class AaTurns implements AaTbt {
         this.hudType = -1;
         this.hudNext = UNKNOWN;
         this.hudThird = UNKNOWN;
+        this.hudNextDir = "NONE";
+        this.hudNextDistM = 0;
+        this.hudThirdDir = "NONE";
+        this.hudThirdDistM = 0;
         this.hudFresh = false;
         this.hudRoad = null;
         this.cluster.turnListNew(new byte[]{HUD_LIST, 0});
@@ -1107,11 +1133,26 @@ final class AaTurns implements AaTbt {
         if (this.aheadOk[UNKNOWN]) {
             this.hudNext = aheadType(this.aheadEv[UNKNOWN], this.aheadSide[UNKNOWN]);
             this.hudThird = this.aheadOk[1] ? aheadType(this.aheadEv[1], this.aheadSide[1]) : UNKNOWN;
+            this.hudNextDir = mapHudDir(this.aheadEv[UNKNOWN], this.aheadSide[UNKNOWN]);
+            this.hudNextDistM = Math.max(0, this.aheadMeters[UNKNOWN]);
+            if (this.aheadOk[1]) {
+                this.hudThirdDir = mapHudDir(this.aheadEv[1], this.aheadSide[1]);
+                this.hudThirdDistM = Math.max(0, this.aheadMeters[1]);
+            } else {
+                this.hudThirdDir = "NONE";
+                this.hudThirdDistM = 0;
+            }
             this.hudFresh = true;
+        } else {
+            this.hudNextDir = "NONE";
+            this.hudNextDistM = 0;
+            this.hudThirdDir = "NONE";
+            this.hudThirdDistM = 0;
         }
         for (int i14 = UNKNOWN; i14 < 3; i14++) {
             this.aheadOk[i14] = false;
         }
+        broadcastHudTbt(this.navLive && !this.focusNative);
     }
 
     void sendRemain() {

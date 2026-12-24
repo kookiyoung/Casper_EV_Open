@@ -34,6 +34,8 @@ public class OverlayDockService extends Service {
 
     private static final String PREF = "overlay_dock";
     private static final String KEY_ENABLED = "enabled";
+    static final int DOCK_WIDTH_DP = 80;
+    private static final int DOCK_COLLAPSED_WIDTH_DP = 24;
     private static final String AA_PKG = "com.google.android.projection.sink";
     private static final String AA_ACT = "com.google.android.projection.sink.ui.MainActivity";
     private static final String[] CLIMATE_PKGS = {
@@ -169,7 +171,7 @@ public class OverlayDockService extends Service {
         int safeH = Math.max(dp(260), screenH - dp(68)); // Leave bottom 68dp safe for AA taskbar
 
         lp = new WindowManager.LayoutParams(
-                dp(68),
+                dp(DOCK_WIDTH_DP),
                 safeH,
                 WindowManager.LayoutParams.TYPE_PHONE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -183,15 +185,15 @@ public class OverlayDockService extends Service {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(dp(4), dp(8), dp(4), dp(8));
-        root.setBackgroundDrawable(pillBg(0xE80A0F18, 0x33CBD5E1, 12));
+        root.setPadding(dp(5), dp(8), dp(5), dp(8));
+        root.setBackgroundDrawable(pillBg(0xFA0A0F18, 0x3DCBD5E1, 12));
 
         toggleBtn = new TextView(this);
         toggleBtn.setText("◀");
         toggleBtn.setTextColor(0xFFCBD5E1);
-        toggleBtn.setTextSize(13.0f);
+        toggleBtn.setTextSize(14.0f);
         toggleBtn.setGravity(Gravity.CENTER);
-        toggleBtn.setBackgroundDrawable(pillBg(0x66162032, 0x2E94A3B8, 8));
+        toggleBtn.setBackgroundDrawable(pillBg(0xCC162032, 0x3894A3B8, 8));
         toggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -256,18 +258,18 @@ public class OverlayDockService extends Service {
         btn.setOrientation(LinearLayout.VERTICAL);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(2), dp(2), dp(2), dp(2));
-        btn.setBackgroundDrawable(pillBg(0x88141C2B, 0x3894A3B8, 10));
+        btn.setBackgroundDrawable(pillBg(0xE6141C2B, 0x4494A3B8, 10));
         btn.setOnClickListener(onClick);
 
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(new DockIconDrawable(iconKind, accentColor));
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        btn.addView(iv, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        btn.addView(iv, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextColor(0xFFE2E8F0);
-        tv.setTextSize(10.0f);
+        tv.setTextSize(11.0f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
         tv.setSingleLine(true);
@@ -351,7 +353,7 @@ public class OverlayDockService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         plp.gravity = Gravity.LEFT | Gravity.TOP;
-        plp.x = collapsed ? dp(30) : dp(74);
+        plp.x = collapsed ? dp(DOCK_COLLAPSED_WIDTH_DP + 6) : dp(DOCK_WIDTH_DP + 6);
         plp.y = dp(96);
 
         try {
@@ -457,7 +459,7 @@ public class OverlayDockService extends Service {
             toggleBtn.setText(collapsed ? "▶" : "◀");
         }
         if (wm != null && root != null && lp != null) {
-            lp.width = collapsed ? dp(24) : dp(68);
+            lp.width = collapsed ? dp(DOCK_COLLAPSED_WIDTH_DP) : dp(DOCK_WIDTH_DP);
             try {
                 wm.updateViewLayout(root, lp);
             } catch (Throwable ignored) {
