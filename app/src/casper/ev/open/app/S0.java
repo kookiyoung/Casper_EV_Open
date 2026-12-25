@@ -15,7 +15,12 @@ class S0 implements View.OnClickListener {
 
     @Override // android.view.View.OnClickListener
     public void onClick(View view) {
-        int i = "1".equals(VehicleActivity.j2("sys.evl.aa")) ? 116 : "1".equals(VehicleActivity.j2("sys.evl.cp")) ? 115 : 0;
+        boolean aaOn = "1".equals(VehicleActivity.j2("sys.evl.aa"));
+        boolean cpOn = "1".equals(VehicleActivity.j2("sys.evl.cp"));
+        int i = aaOn ? 116 : cpOn ? 115 : 0;
+        if (!aaOn && !cpOn) {
+            AaReconnectHelper.ensureWirelessAaConnected(this.f71a, "launcher_close");
+        }
         String W = i > 0 ? VehicleActivity.W(3, 0, i, 0) : null;
         if (W == null || !W.equals("ok")) {
             try {

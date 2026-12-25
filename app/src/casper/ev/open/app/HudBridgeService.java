@@ -59,6 +59,9 @@ public class HudBridgeService extends Service {
     private static final String LANE_LOG_NAME = "hud-lanes.log";
     private static final long LANE_LOG_MAX = 524288L;
     private static final long STALE_MS = 15000L;
+    private static final long STOCK_TBT_MOVING_STALE_MS = 45000L;
+    private static final long AA_SYS_LOST_GRACE_MS = 12000L;
+    private static final long DEST_ARRIVE_HOLD_MS = 5000L;
     private static final long VEH_POLL_MS = 200L;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
@@ -78,6 +81,16 @@ public class HudBridgeService extends Service {
         boolean aaAutoReconnect = true;
         boolean aaConnected;
         String aaReconnectStatus = "대기 중";
+        int hudRemoteCfgVer;
+        boolean hudMirrorH = true;
+        boolean hudMirrorV = false;
+        int hudDayNight = 0;
+        int hudNightBrightPct = 70;
+        boolean hudTunnelFast = true;
+        boolean hudDayHbm = false;
+        boolean hudCamView = false;
+        boolean hudFilmMode = false;
+        int hudTbtTtcSec = 30;
         int simMode = SIM_OFF;
         String simLabel = "";
         long seq;
@@ -125,6 +138,12 @@ public class HudBridgeService extends Service {
     private volatile boolean aaLive = false;
     private volatile String aaDir = "NONE";
     private volatile int aaDistM = 0;
+    private volatile int aaTbtEv = 0;
+    private volatile int aaTbtSide = 0;
+    private volatile int aaTbtExit = 0;
+    private volatile int aaTbtAng = 0;
+    private volatile String aaTbtRoad = "";
+    private volatile int aaTbtCode = 0;
     private volatile String aaNextDir = "NONE";
     private volatile int aaNextDistM = 0;
     private volatile String aaThirdDir = "NONE";
@@ -132,6 +151,11 @@ public class HudBridgeService extends Service {
     private volatile long aaTbtMs = 0L;
     private volatile String aaLanesJson = "";
     private volatile long aaLanesMs = 0L;
+    private volatile boolean aaDestArrived = false;
+    private volatile long aaDestArrivedAtMs = 0L;
+    private volatile String aaEtaText = "";
+    private volatile int aaTripMeters = 0;
+    private volatile long aaSysLostSinceMs = 0L;
     private volatile boolean lastSysAaConnected = false;
     private volatile long lastS9UsbEventMs = 0L;
     private volatile int aaReconnectAttempt = 0;
@@ -152,6 +176,8 @@ public class HudBridgeService extends Service {
     private volatile long stockCamAgeMs = -1L;
     private volatile String stockLanesJson = "";
     private volatile long stockLanesAgeMs = -1L;
+    private volatile int stockLanesDistM = -1;
+    private final HudGuidanceEnhancer guidanceEnhancer = new HudGuidanceEnhancer();
     private volatile int cachedSpdLimit = 0;
     private volatile String cachedWarnZone = "";
     private volatile String vehGear = "";
@@ -159,6 +185,14 @@ public class HudBridgeService extends Service {
     private volatile String vehTurnSignal = "NONE";
     private volatile boolean vehBcwLeft = false;
     private volatile boolean vehBcwRight = false;
+    private volatile int vehEvBattPct = -1;
+    private volatile int vehEvRangeKm = -1;
+    private volatile int vehRegenLv = -1;
+    private volatile boolean vehIPedal = false;
+    private volatile boolean vehSccOn = false;
+    private volatile int vehSccSet = 0;
+    private volatile boolean vehLfaOn = false;
+    private volatile String vehHoldState = "";
     private long lastVehPollMs = 0L;
 
     // Simulator state (20Hz continuous TX; auto-stops when live vehicle moves >= 3 km/h)
@@ -263,6 +297,16 @@ public class HudBridgeService extends Service {
             snap.aaAutoReconnect = cfg.aaAutoReconnect;
             snap.aaConnected = "1".equals(getSysProp("sys.evl.aa")) || inst.aaLive;
             snap.aaReconnectStatus = inst.aaReconnectStatus;
+            snap.hudRemoteCfgVer = cfg.remoteCfgVer;
+            snap.hudMirrorH = cfg.hudMirrorH;
+            snap.hudMirrorV = cfg.hudMirrorV;
+            snap.hudDayNight = cfg.hudDayNight;
+            snap.hudNightBrightPct = cfg.hudNightBrightPct;
+            snap.hudTunnelFast = cfg.hudTunnelFast;
+            snap.hudDayHbm = cfg.hudDayHbm;
+            snap.hudCamView = cfg.hudCamView;
+            snap.hudFilmMode = cfg.hudFilmMode;
+            snap.hudTbtTtcSec = cfg.hudTbtTtcSec;
             snap.simMode = inst.simMode;
             snap.simLabel = inst.simLabel;
             snap.seq = inst.sender.getSeq();
@@ -299,6 +343,16 @@ public class HudBridgeService extends Service {
                 snap.aaAutoReconnect = cfg.aaAutoReconnect;
                 snap.aaConnected = "1".equals(getSysProp("sys.evl.aa"));
                 snap.aaReconnectStatus = cfg.enabled ? "대기 중" : "HUD 모드 OFF";
+                snap.hudRemoteCfgVer = cfg.remoteCfgVer;
+                snap.hudMirrorH = cfg.hudMirrorH;
+                snap.hudMirrorV = cfg.hudMirrorV;
+                snap.hudDayNight = cfg.hudDayNight;
+                snap.hudNightBrightPct = cfg.hudNightBrightPct;
+                snap.hudTunnelFast = cfg.hudTunnelFast;
+                snap.hudDayHbm = cfg.hudDayHbm;
+                snap.hudCamView = cfg.hudCamView;
+                snap.hudFilmMode = cfg.hudFilmMode;
+                snap.hudTbtTtcSec = cfg.hudTbtTtcSec;
                 probe.close();
             } catch (Throwable ignored) {
             }
@@ -496,6 +550,45 @@ public class HudBridgeService extends Service {
         return ok;
     }
 
+    static boolean saveRemoteHudOptions(Context ctx, boolean mirrorH, boolean mirrorV, int dayNight,
+                                          int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView) {
+        return saveRemoteHudOptions(ctx, mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView, false, 30);
+    }
+
+    static boolean saveRemoteHudOptions(Context ctx, boolean mirrorH, boolean mirrorV, int dayNight,
+                                          int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView,
+                                          boolean filmMode) {
+        return saveRemoteHudOptions(ctx, mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView, filmMode, 30);
+    }
+
+    static boolean saveRemoteHudOptions(Context ctx, boolean mirrorH, boolean mirrorV, int dayNight,
+                                          int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView,
+                                          boolean filmMode, int tbtTtcSec) {
+        HudBridgeService inst = sInstance;
+        if (inst != null && inst.sender != null) {
+            boolean ok = inst.sender.saveRemoteHudOptions(mirrorH, mirrorV, dayNight,
+                    nightBrightPct, tunnelFast, dayHbm, camView, filmMode, tbtTtcSec);
+            if (ok) {
+                inst.triggerImmediateTick();
+            }
+            return ok;
+        }
+        if (ctx == null) {
+            return false;
+        }
+        try {
+            HudSender probe = new HudSender(ctx);
+            try {
+                return probe.saveRemoteHudOptions(mirrorH, mirrorV, dayNight,
+                        nightBrightPct, tunnelFast, dayHbm, camView, filmMode, tbtTtcSec);
+            } finally {
+                probe.close();
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static String getSysProp(String key) {
         try {
             Object v = Class.forName("android.os.SystemProperties")
@@ -528,14 +621,6 @@ public class HudBridgeService extends Service {
             aaReconnectStatus = "끊김 감지 (자동 재연결 OFF)";
             return;
         }
-        long now = SystemClock.elapsedRealtime();
-        boolean s9Related = sender.isUsbConnected()
-                || sender.getUsbHost().isAnyWhitelistedS9Attached()
-                || (lastS9UsbEventMs > 0L && (now - lastS9UsbEventMs) <= AA_ATTACH_CORRELATION_MS);
-        if (!s9Related) {
-            Log.i("CasperHUD-AA", "AA ended without S9 USB correlation (" + reason + "), skip reconnect");
-            return;
-        }
         if (aaReconnectScheduled) {
             return;
         }
@@ -545,7 +630,7 @@ public class HudBridgeService extends Service {
         }
         aaReconnectAttempt = 0;
         aaReconnectScheduled = true;
-        aaReconnectStatus = "끊김 감지 · 4초 안정화 대기 중";
+        aaReconnectStatus = "끊김 감지 · 4초 안정화 대기 중 (" + reason + ")";
         Log.i("CasperHUD-AA", "Wireless AA disconnect (" + reason + "), scheduling reconnect in 4s");
         h.removeCallbacks(aaReconnectRunnable);
         h.postDelayed(aaReconnectRunnable, AA_RECONNECT_STABILIZE_MS);
@@ -691,28 +776,85 @@ public class HudBridgeService extends Service {
                 boolean live = intent.getBooleanExtra("live", false);
                 String dir = intent.getStringExtra("dir");
                 int distM = intent.getIntExtra("dist_m", 0);
+                int ev = intent.getIntExtra("ev", 0);
+                int side = intent.getIntExtra("side", 0);
+                int rExit = intent.getIntExtra("r_exit", 0);
+                int rAng = intent.getIntExtra("r_ang", 0);
+                String road = intent.getStringExtra("road");
+                int code = intent.getIntExtra("code", 0);
                 String nextDir = intent.getStringExtra("next_dir");
                 int nextDistM = intent.getIntExtra("next_dist_m", 0);
                 String thirdDir = intent.getStringExtra("third_dir");
                 int thirdDistM = intent.getIntExtra("third_dist_m", 0);
+                boolean destArrived = intent.getBooleanExtra("dest_arrived", false);
+                String etaText = intent.getStringExtra("eta_text");
+                int tripM = intent.getIntExtra("trip_m", 0);
+                String destName = intent.getStringExtra("dest_name");
                 aaLive = live;
                 aaDir = (live && dir != null && dir.length() > 0) ? dir : "NONE";
                 aaDistM = live ? Math.max(0, distM) : 0;
+                aaTbtEv = live ? Math.max(0, ev) : 0;
+                aaTbtSide = live ? Math.max(0, side) : 0;
+                aaTbtExit = live ? Math.max(0, rExit) : 0;
+                aaTbtAng = live ? Math.max(0, rAng) : 0;
+                aaTbtRoad = (live && road != null) ? road : "";
+                aaTbtCode = live ? Math.max(0, code) : 0;
                 aaNextDir = (live && nextDir != null && nextDir.length() > 0) ? nextDir : "NONE";
                 aaNextDistM = (live && !"NONE".equals(aaNextDir)) ? Math.max(0, nextDistM) : 0;
                 aaThirdDir = (live && thirdDir != null && thirdDir.length() > 0) ? thirdDir : "NONE";
                 aaThirdDistM = (live && !"NONE".equals(aaThirdDir)) ? Math.max(0, thirdDistM) : 0;
+                aaEtaText = (live && etaText != null) ? etaText : "";
+                aaTripMeters = live ? Math.max(0, tripM) : 0;
+                if (live && (destArrived || (ev == 19 && distM >= 0 && distM <= 20))) {
+                    if (!aaDestArrived) {
+                        aaDestArrived = true;
+                        aaDestArrivedAtMs = now;
+                    }
+                } else {
+                    aaDestArrived = false;
+                    aaDestArrivedAtMs = 0L;
+                }
                 aaTbtMs = live ? now : 0L;
+                guidanceEnhancer.onAaTbtPacket(now, live, aaDir, aaDistM, aaTbtEv, aaTbtSide,
+                        aaTbtExit, aaTbtAng, aaTbtRoad, aaTbtCode, destName, aaDestArrived);
+                if (guidanceEnhancer.consumeDestChanged()) {
+                    aaLanesJson = "";
+                    aaLanesMs = 0L;
+                }
+                if (!live) {
+                    aaLanesJson = "";
+                    aaLanesMs = 0L;
+                    aaDestArrived = false;
+                    aaDestArrivedAtMs = 0L;
+                    triggerImmediateTick();
+                }
             } else if (ACTION_AA_LANES.equals(action)) {
                 String json = intent.getStringExtra("lanes_json");
                 aaLanesJson = json != null ? json : "";
                 aaLanesMs = aaLanesJson.length() > 0 ? now : 0L;
             } else if (ACTION_AA_ENDED.equals(action)) {
                 aaLive = false;
+                aaDir = "NONE";
+                aaDistM = 0;
+                aaTbtEv = 0;
+                aaTbtSide = 0;
+                aaTbtExit = 0;
+                aaTbtAng = 0;
+                aaTbtRoad = "";
+                aaTbtCode = 0;
+                aaTbtMs = 0L;
+                aaLanesJson = "";
+                aaLanesMs = 0L;
                 aaNextDir = "NONE";
                 aaNextDistM = 0;
                 aaThirdDir = "NONE";
                 aaThirdDistM = 0;
+                aaDestArrived = false;
+                aaDestArrivedAtMs = 0L;
+                aaEtaText = "";
+                aaTripMeters = 0;
+                guidanceEnhancer.onAaEnded();
+                triggerImmediateTick();
                 lastSysAaConnected = false;
                 Handler h = workerHandler;
                 if (h != null) {
@@ -903,15 +1045,30 @@ public class HudBridgeService extends Service {
         }
 
         // 2.5) Observe Wireless AA connection transitions for bounded auto-reconnect
-        boolean curSysAa = "1".equals(getSysProp("sys.evl.aa")) || aaLive;
-        if (curSysAa) {
+        boolean sysAaNow = "1".equals(getSysProp("sys.evl.aa"));
+        if (sysAaNow) {
+            aaSysLostSinceMs = 0L;
             if (aaReconnectScheduled || aaReconnectAttempt > 0) {
                 cancelAaReconnect("무선 AA 재연결 성공");
             }
             lastSysAaConnected = true;
-        } else if (lastSysAaConnected) {
-            lastSysAaConnected = false;
-            maybeScheduleAaReconnect("sys.evl.aa=0 감지");
+        } else {
+            if (aaSysLostSinceMs == 0L) {
+                aaSysLostSinceMs = now;
+            }
+            if (lastSysAaConnected) {
+                lastSysAaConnected = false;
+                maybeScheduleAaReconnect("sys.evl.aa=0 감지");
+            }
+            // Clear latched AA route only if Wireless AA stayed disconnected past grace period
+            if (aaLive && (now - aaSysLostSinceMs) > AA_SYS_LOST_GRACE_MS) {
+                aaLive = false;
+                aaLanesJson = "";
+                aaLanesMs = 0L;
+                aaDestArrived = false;
+                aaDestArrivedAtMs = 0L;
+                guidanceEnhancer.onAaEnded();
+            }
         }
 
         int speedKmh;
@@ -922,6 +1079,12 @@ public class HudBridgeService extends Service {
         int nextDistM = 0;
         String thirdDir = "NONE";
         int thirdDistM = 0;
+        int tbtEv = 0;
+        int tbtSide = 0;
+        int tbtExit = 0;
+        int tbtAng = 0;
+        String tbtRoad = "";
+        int tbtCode = 0;
         int camLimit;
         int camDistM;
         boolean camSection;
@@ -1032,9 +1195,16 @@ public class HudBridgeService extends Service {
             source = "SIM(시나리오)";
         } else {
             speedKmh = realSpeedKmh;
-            // 3) Priority merge: Wireless AA (<=15s) > Stock Navi (<=15s) > NONE
-            boolean aaTbtFresh = aaLive && aaTbtMs > 0L && (now - aaTbtMs) <= STALE_MS;
-            boolean stockTbtFresh = stockTbtAgeMs >= 0L && stockTbtAgeMs <= STALE_MS && !"NONE".equals(stockTbtDir);
+            boolean isStopped = realSpeedKmh <= 2;
+            // 3) Priority merge:
+            // - Active AA route NEVER drops on a 15s wall-clock timer (holds last turn while stopped at red lights!).
+            // - Only clears when route ends (aaLive=false) or after destination arrival hold (5s).
+            boolean aaArrivedDone = aaDestArrived && aaDestArrivedAtMs > 0L && (now - aaDestArrivedAtMs) >= DEST_ARRIVE_HOLD_MS;
+            boolean aaTbtActive = aaLive && !aaArrivedDone && (!"NONE".equals(aaDir) || aaTbtEv > 0);
+            // - Stock navi fallback holds last turn indefinitely when stopped, expires after 45s while moving.
+            boolean stockTbtFresh = stockTbtAgeMs >= 0L
+                    && (isStopped || stockTbtAgeMs <= STOCK_TBT_MOVING_STALE_MS)
+                    && !"NONE".equals(stockTbtDir);
             source = "NONE";
             dir = "NONE";
             distM = 0;
@@ -1042,14 +1212,25 @@ public class HudBridgeService extends Service {
             nextDistM = 0;
             thirdDir = "NONE";
             thirdDistM = 0;
-            if (aaTbtFresh) {
+            HudGuidanceEnhancer.TbtResult tr = guidanceEnhancer.tick(
+                    now, aaTbtActive, aaDir, aaDistM, aaTbtEv, aaTbtSide, aaTbtExit,
+                    aaTbtAng, aaTbtRoad, aaTbtCode, realSpeedKmh, aaDestArrived);
+            if (tr.active) {
                 source = "AA";
-                dir = aaDir;
-                distM = aaDistM;
-                nextDir = aaNextDir;
-                nextDistM = aaNextDistM;
-                thirdDir = aaThirdDir;
-                thirdDistM = aaThirdDistM;
+                dir = tr.dir;
+                distM = tr.distM;
+                tbtEv = tr.ev;
+                tbtSide = tr.side;
+                tbtExit = tr.exit;
+                tbtAng = tr.ang;
+                tbtRoad = tr.road;
+                tbtCode = tr.code;
+                if (aaTbtActive) {
+                    nextDir = aaNextDir;
+                    nextDistM = aaNextDistM;
+                    thirdDir = aaThirdDir;
+                    thirdDistM = aaThirdDistM;
+                }
             } else if (stockTbtFresh) {
                 source = "STOCK";
                 dir = stockTbtDir;
@@ -1060,11 +1241,21 @@ public class HudBridgeService extends Service {
                 thirdDistM = stockThirdDistM;
             }
 
-            boolean aaLanesFresh = aaLanesMs > 0L && (now - aaLanesMs) <= STALE_MS && aaLanesJson.length() > 2;
-            boolean stockLanesFresh = stockLanesAgeMs >= 0L && stockLanesAgeMs <= STALE_MS && stockLanesJson.length() > 2;
-            lanesJson = aaLanesFresh ? aaLanesJson : (stockLanesFresh ? stockLanesJson : "");
+            // Lane guidance: latch AA lanes while aaLive (do NOT wipe at red light after 15s!);
+            // infer recommended lanes from stock MNSoft 0xF1 (+/-50m) when AA omits them,
+            // and pass through stock intersection lanes during Free Drive.
+            boolean aaLanesActive = aaLive && !aaArrivedDone && aaLanesJson.length() > 2;
+            boolean stockLanesActive = stockLanesAgeMs >= 0L
+                    && (isStopped || stockLanesAgeMs <= 30000L)
+                    && stockLanesJson.length() > 2;
+            lanesJson = HudGuidanceEnhancer.resolveLanesJson(
+                    aaLive || tr.active, aaArrivedDone,
+                    aaLanesActive ? aaLanesJson : "",
+                    stockLanesActive ? stockLanesJson : "",
+                    stockLanesDistM, stockLanesAgeMs,
+                    dir, tbtEv, tbtSide, tbtAng, distM, realSpeedKmh);
             if ("NONE".equals(source) && lanesJson.length() > 2) {
-                source = aaLanesFresh ? "AA" : "STOCK";
+                source = aaLanesActive ? "AA-LANE" : "STOCK-LANE";
             }
 
             // 4) Speed camera merges even during Wireless AA
@@ -1106,7 +1297,11 @@ public class HudBridgeService extends Service {
         lastLanesJson = lanesJson;
 
         sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                vehTurnSignal, vehBcwLeft, vehBcwRight, nextDir, nextDistM, thirdDir, thirdDistM);
+                vehTurnSignal, vehBcwLeft, vehBcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
+                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
+                vehEvBattPct, vehEvRangeKm, vehRegenLv, vehIPedal,
+                vehSccOn, vehSccSet, vehLfaOn, vehHoldState,
+                aaLive ? aaEtaText : "", aaLive ? aaTripMeters : 0, vehGear);
 
         if (sender.isUsbConnected() || curSimMode != SIM_OFF) {
             int clampedHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, cfg.hz));
@@ -1131,6 +1326,7 @@ public class HudBridgeService extends Service {
             stockTbtAgeMs = -1L;
             stockCamAgeMs = -1L;
             stockLanesAgeMs = -1L;
+            stockLanesDistM = -1;
             return;
         }
         Parcel data = Parcel.obtain();
@@ -1178,6 +1374,8 @@ public class HudBridgeService extends Service {
                         stockLanesJson = val;
                     } else if ("lanesAgeMs".equals(k)) {
                         stockLanesAgeMs = parseLongSafe(val, -1L);
+                    } else if ("lanesDistM".equals(k)) {
+                        stockLanesDistM = parseIntSafe(val, -1);
                     } else if ("spdLimit".equals(k)) {
                         cachedSpdLimit = parseIntSafe(val, 0);
                     } else if ("warnZone".equals(k)) {
@@ -1192,6 +1390,34 @@ public class HudBridgeService extends Service {
                         vehBcwLeft = "1".equals(val) || "true".equalsIgnoreCase(val);
                     } else if ("bcwRight".equals(k)) {
                         vehBcwRight = "1".equals(val) || "true".equalsIgnoreCase(val);
+                    } else if ("evRangeKm".equals(k) || "range".equals(k)) {
+                        int rk = parseIntSafe(val, -1);
+                        if (rk >= 0 && rk < 2000) {
+                            vehEvRangeKm = rk;
+                        }
+                    } else if ("mDisplaySoc".equals(k)) {
+                        int rawSoc = parseIntSafe(val, -1);
+                        if (rawSoc >= 0 && rawSoc <= 200) {
+                            vehEvBattPct = Math.round(rawSoc / 2.0f);
+                        }
+                    } else if ("regenLv".equals(k)) {
+                        int rl = parseIntSafe(val, -1);
+                        if (rl >= 0 && rl <= 3) {
+                            vehRegenLv = rl;
+                        }
+                    } else if ("iPedal".equals(k)) {
+                        vehIPedal = "1".equals(val) || "true".equalsIgnoreCase(val);
+                    } else if ("sccOn".equals(k)) {
+                        vehSccOn = "1".equals(val) || "true".equalsIgnoreCase(val);
+                    } else if ("sccSet".equals(k)) {
+                        int ss = parseIntSafe(val, 0);
+                        if (ss >= 20 && ss <= 200) {
+                            vehSccSet = ss;
+                        }
+                    } else if ("lfaOn".equals(k)) {
+                        vehLfaOn = "1".equals(val) || "true".equalsIgnoreCase(val);
+                    } else if ("hold".equals(k)) {
+                        vehHoldState = val;
                     }
                 }
                 if (nl < 0) {

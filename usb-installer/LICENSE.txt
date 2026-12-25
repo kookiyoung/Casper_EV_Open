@@ -1,4 +1,4 @@
-Casper EV Open 1.223 - 라이선스와 출처
+Casper EV Open 1.229 - 라이선스와 출처
 
 Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 비공식 오픈소스 빌드입니다.
 라이선스 원문: https://www.gnu.org/licenses/agpl-3.0.txt
@@ -9,7 +9,9 @@ Casper EV Open(packages/casper.ev.open.zip)는 GNU AGPL-3.0으로 배포되는 �
   캐스퍼 일렉트릭 실차 검증 및 자체 기능(주행 로그, 테마, 앰비언트 연동 등)을 더해 독립적으로 발전시킨
   비공식 오픈소스 프로젝트입니다(원 배포자와 무관).
 - 또한 좌측 고정 오버레이 독, 무선 Android Auto 전면 전환 흐름 및 UX 설계 과정에서
-  Danpung(단풍, https://github.com/WSLE816/Danpung, v0.9.9-r5)의 아키텍처 패턴을 참고했습니다.
+  Danpung(단풍, https://github.com/WSLE816/Danpung, v0.9.9-r5 ~ v1.0.3-r4)의 아키텍처 패턴을 참고했습니다.
+- 유/무선 CarPlay 48 kHz 오디오 포맷 레시피(Open-HMG/hmgapi-wireless-cp-aa PR #133 wired-48k)와
+  Gen5W-EQ-Engine v0.8.8 공존 감지 로직을 반영했습니다.
 
 함께 들어 있는 것
 - HMG-API 1.1.0 (packages/hmgapi.zip): VysseCodes, GNU AGPL-3.0, 수정하지 않은 공식 배포 파일.

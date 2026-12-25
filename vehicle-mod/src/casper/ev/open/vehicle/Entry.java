@@ -1196,19 +1196,117 @@ public final class Entry extends ModEntry {
         return "1".equals(s) || "true".equals(s) || "on".equals(s);
     }
 
+    static volatile boolean evAdasProbeDone = false;
+    static volatile java.lang.reflect.Method regenLvM = null;
+    static volatile Object regenLvSvc = null;
+    static volatile java.lang.reflect.Method iPedalM = null;
+    static volatile Object iPedalSvc = null;
+    static volatile java.lang.reflect.Method sccOnM = null;
+    static volatile Object sccOnSvc = null;
+    static volatile java.lang.reflect.Method sccSetM = null;
+    static volatile Object sccSetSvc = null;
+    static volatile java.lang.reflect.Method lfaOnM = null;
+    static volatile Object lfaOnSvc = null;
+    static volatile java.lang.reflect.Method holdM = null;
+    static volatile Object holdSvc = null;
+    static volatile long lastEvRangeMs = 0L;
+    static volatile int cachedEvRangeKm = -1;
+
+    private static void ensureEvAdasProbe() {
+        if (evAdasProbeDone) {
+            return;
+        }
+        evAdasProbeDone = true;
+        String[] svcNames = {"tm_hscan_service", "com.hkmc.micom.hev", "com.hkmc.micom.cluster", "com.hkmc.micom.bcm"};
+        for (int s = 0; s < svcNames.length; s++) {
+            try {
+                Object svc = w(svcNames[s]);
+                if (svc == null) {
+                    continue;
+                }
+                java.lang.reflect.Method[] ms = svc.getClass().getMethods();
+                for (int i = 0; i < ms.length; i++) {
+                    java.lang.reflect.Method mth = ms[i];
+                    if (mth.getParameterTypes().length != 0 || mth.getDeclaringClass() == Object.class) {
+                        continue;
+                    }
+                    String low = mth.getName().toLowerCase(java.util.Locale.US);
+                    if (!(low.startsWith("get") || low.startsWith("is"))) {
+                        continue;
+                    }
+                    if (regenLvM == null && (low.contains("regenlevel") || low.contains("regenstep") || low.contains("regenlv") || low.contains("recup"))) {
+                        regenLvM = mth;
+                        regenLvSvc = svc;
+                    } else if (iPedalM == null && low.contains("ipedal")) {
+                        iPedalM = mth;
+                        iPedalSvc = svc;
+                    } else if (sccSetM == null && (low.contains("sccset") || low.contains("cruiseset") || low.contains("sccspeed"))) {
+                        sccSetM = mth;
+                        sccSetSvc = svc;
+                    } else if (sccOnM == null && (low.contains("sccstatus") || low.contains("sccmode") || low.contains("sccon") || low.contains("cruisestatus") || low.contains("cruiseon"))) {
+                        sccOnM = mth;
+                        sccOnSvc = svc;
+                    } else if (lfaOnM == null && (low.contains("lfastatus") || low.contains("lfamode") || low.contains("lfaon") || low.contains("lkasstatus") || low.contains("lkason"))) {
+                        lfaOnM = mth;
+                        lfaOnSvc = svc;
+                    } else if (holdM == null && (low.contains("autohold") || low.contains("avhstatus") || low.contains("avhmode"))) {
+                        holdM = mth;
+                        holdSvc = svc;
+                    }
+                }
+            } catch (Throwable unused) {
+            }
+        }
+    }
+
+    private static int readIntSafe(java.lang.reflect.Method m, Object svc, int def) {
+        if (m == null || svc == null) {
+            return def;
+        }
+        try {
+            Object v = m.invoke(svc, new Object[0]);
+            if (v instanceof Boolean) {
+                return ((Boolean) v).booleanValue() ? 1 : 0;
+            }
+            if (v instanceof Number) {
+                return ((Number) v).intValue();
+            }
+        } catch (Throwable unused) {
+        }
+        return def;
+    }
+
     static String xHud() {
-        StringBuilder sb = new StringBuilder(320);
+        StringBuilder sb = new StringBuilder(512);
         try {
             J0.appendHudKv(sb);
         } catch (Throwable unused) {
         }
+        long nowMono = System.currentTimeMillis();
         try {
             Object hscan = w("tm_hscan_service");
             if (hscan != null) {
                 t(sb, "gear", hscan, "getGearPosition", new Object[0]);
                 t(sb, "sas", hscan, "getSasAngleVal", new Object[0]);
+                if (cachedEvRangeKm < 0 || (nowMono - lastEvRangeMs) >= 1500L) {
+                    try {
+                        Object rv = c(hscan, "ableDriveDistance", (byte) 0);
+                        if (rv instanceof Number) {
+                            int rk = ((Number) rv).intValue();
+                            if (rk >= 0 && rk < 2000) {
+                                cachedEvRangeKm = rk;
+                            }
+                        }
+                    } catch (Throwable unused) {
+                    }
+                    lastEvRangeMs = nowMono;
+                }
+                if (cachedEvRangeKm >= 0) {
+                    sb.append("evRangeKm=").append(cachedEvRangeKm).append('\n');
+                }
             }
             ensureCanTurnProbe();
+            ensureEvAdasProbe();
             String turnSig = "NONE";
             if (turnLeftM != null && turnLeftSvc != null && turnRightM != null && turnRightSvc != null) {
                 boolean lOn = isOnSignal(turnLeftM.invoke(turnLeftSvc, new Object[0]));
@@ -1234,6 +1332,34 @@ public final class Entry extends ModEntry {
                 }
             }
             sb.append("turnSignal=").append(turnSig).append('\n');
+
+            int rLv = readIntSafe(regenLvM, regenLvSvc, -1);
+            if (rLv >= 0 && rLv <= 4) {
+                sb.append("regenLv=").append(rLv == 4 ? 3 : rLv).append('\n');
+                if (rLv == 4) {
+                    sb.append("iPedal=1\n");
+                }
+            }
+            int ip = readIntSafe(iPedalM, iPedalSvc, -1);
+            if (ip >= 0) {
+                sb.append("iPedal=").append(ip > 0 ? 1 : 0).append('\n');
+            }
+            int sccOn = readIntSafe(sccOnM, sccOnSvc, -1);
+            if (sccOn >= 0) {
+                sb.append("sccOn=").append(sccOn > 0 ? 1 : 0).append('\n');
+            }
+            int sccSet = readIntSafe(sccSetM, sccSetSvc, -1);
+            if (sccSet >= 20 && sccSet <= 200) {
+                sb.append("sccSet=").append(sccSet).append('\n');
+            }
+            int lfaOn = readIntSafe(lfaOnM, lfaOnSvc, -1);
+            if (lfaOn >= 0) {
+                sb.append("lfaOn=").append(lfaOn > 0 ? 1 : 0).append('\n');
+            }
+            int hold = readIntSafe(holdM, holdSvc, -1);
+            if (hold >= 0) {
+                sb.append("hold=").append(hold == 1 ? "ACTIVE" : (hold == 2 ? "STANDBY" : "OFF")).append('\n');
+            }
         } catch (Throwable unused) {
         }
         long currentTimeMillis = System.currentTimeMillis();
@@ -1246,7 +1372,16 @@ public final class Entry extends ModEntry {
                 int end = nl < 0 ? len : nl;
                 if (str.regionMatches(start, "spdLimit=", 0, 9)
                         || str.regionMatches(start, "warnZone=", 0, 9)
-                        || str.regionMatches(start, "overspeed=", 0, 10)) {
+                        || str.regionMatches(start, "overspeed=", 0, 10)
+                        || str.regionMatches(start, "mDisplaySoc=", 0, 12)
+                        || str.regionMatches(start, "range=", 0, 6)
+                        || str.regionMatches(start, "mRegen", 0, 6)
+                        || str.regionMatches(start, "regen", 0, 5)
+                        || str.regionMatches(start, "iPedal", 0, 6)
+                        || str.regionMatches(start, "scc", 0, 3)
+                        || str.regionMatches(start, "lfa", 0, 3)
+                        || str.regionMatches(start, "autoHold", 0, 8)
+                        || str.regionMatches(start, "avh", 0, 3)) {
                     sb.append(str, start, end).append('\n');
                 }
                 if (nl < 0) {

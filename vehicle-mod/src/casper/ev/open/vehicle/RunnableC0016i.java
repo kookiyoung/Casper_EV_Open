@@ -40,7 +40,7 @@ class RunnableC0016i implements Runnable {
             if (this.b.equals(a)) {
                 return;
             }
-            if (!(this.c && "com.android.btsettings".equals(a))) {
+            if (!((this.c || this.e == 116) && "com.android.btsettings".equals(a))) {
                 if (!C0018j.c(a)) {
                     C0018j.b("vehicle: " + this.d + " at start-up - front screen kept (" + a + ")");
                     return;
@@ -61,7 +61,7 @@ class RunnableC0016i implements Runnable {
                 obtain.recycle();
                 obtain2.recycle();
                 this.a.startActivity(new Intent().setClassName(this.b, this.f).addFlags(268435456));
-                C0018j.b("vehicle: " + this.d + (this.c ? " picked in Device connections" : " at start-up") + " - shown at once (front was " + a + ")");
+                C0018j.b("vehicle: " + this.d + (this.c ? " picked in Device connections" : (this.e == 116 ? " connected/reconnected" : " at start-up")) + " - shown at once (front was " + a + ")");
             } catch (Throwable th) {
                 obtain.recycle();
                 obtain2.recycle();

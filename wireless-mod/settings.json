@@ -27,7 +27,8 @@
       "key": "audio",
       "type": "toggle",
       "default": true,
-      "title": "CarPlay music and Siri over Wi-Fi (AAC, Opus)",
+      "title": "CarPlay 48 kHz audio (AAC/Opus on Wi-Fi, 48 kHz PCM on USB)",
+      "description": "Patches libCarPlayAudio.so to offer AAC/Opus over Wi-Fi and 48 kHz PCM over USB (matches Gen5W 48 kHz DSP without 44.1->48 kHz resampling).",
       "apply": "rebuild"
     },
     {

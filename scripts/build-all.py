@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Casper EV Open 1.223 전체 소스 빌드 및 USB 설치 번들 패키징 파이프라인 (GNU AGPL-3.0).
+"""Casper EV Open 1.229 전체 소스 빌드 및 USB 설치 번들 패키징 파이프라인 (GNU AGPL-3.0).
 
 JDK 17 + Android SDK (aapt2, d8, zipalign, apksigner)만으로 다음 산출물을 소스에서 빌드합니다:
   1. out/wireless-carplay-aa.zip  (HMG-API 서명 완료)
   2. out/casper-ev-open-vehicle.zip    (HMG-API 서명 완료)
   3. out/CasperEVOpen.apk             (Android 4.4.2 / API 19, KitKat v1 JAR 서명 완료)
   4. out/casper.ev.open.zip            (NEMESIS 패키지, POSIX 권한/LF 줄바꿈 보장)
-  5. out/Casper-EV-Open-1.223/         (USB 배포 폴더 + out/Casper-EV-Open-1.223.zip + SHA256SUMS.txt)
+  5. out/Casper-EV-Open-1.229/         (USB 배포 폴더 + out/Casper-EV-Open-1.229.zip + SHA256SUMS.txt)
 
 사용법:
   python scripts/build-all.py
@@ -22,7 +22,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-VERSION = "1.223"
+VERSION = "1.229"
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
 WORK = OUT / "build-work"

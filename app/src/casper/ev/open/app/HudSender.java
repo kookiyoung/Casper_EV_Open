@@ -32,10 +32,11 @@ final class HudSender {
 
     static final String CONF_NAME = "hud.conf";
     static final String HUD_MODE_FLAG_NAME = "hud-mode.flag";
-    static final int CURRENT_CONF_VER = 2;
+    static final int CURRENT_CONF_VER = 4;
     static final int DEFAULT_HZ = 20;
     static final int MIN_HZ = 10;
     static final int MAX_HZ = 20;
+    static final int MAX_REMOTE_CFG_VER = 999999;
     static final int MAX_ART_PX = 160;
     static final int ART_JPEG_QUALITY = 82;
     static final int LRU_MAX_TRACKS = 64;
@@ -50,6 +51,16 @@ final class HudSender {
         volatile boolean idMatchRequired = true;
         volatile boolean aaAutoReconnect = true;
         volatile int confVer = CURRENT_CONF_VER;
+        volatile int remoteCfgVer = 0;
+        volatile boolean hudMirrorH = true;
+        volatile boolean hudMirrorV = false;
+        volatile int hudDayNight = 0;
+        volatile int hudNightBrightPct = 70;
+        volatile boolean hudTunnelFast = true;
+        volatile boolean hudDayHbm = false;
+        volatile boolean hudCamView = false;
+        volatile boolean hudFilmMode = false;
+        volatile int hudTbtTtcSec = 30;
 
         Config copy() {
             Config c = new Config();
@@ -58,6 +69,16 @@ final class HudSender {
             c.idMatchRequired = this.idMatchRequired;
             c.aaAutoReconnect = this.aaAutoReconnect;
             c.confVer = this.confVer;
+            c.remoteCfgVer = this.remoteCfgVer;
+            c.hudMirrorH = this.hudMirrorH;
+            c.hudMirrorV = this.hudMirrorV;
+            c.hudDayNight = this.hudDayNight;
+            c.hudNightBrightPct = this.hudNightBrightPct;
+            c.hudTunnelFast = this.hudTunnelFast;
+            c.hudDayHbm = this.hudDayHbm;
+            c.hudCamView = this.hudCamView;
+            c.hudFilmMode = this.hudFilmMode;
+            c.hudTbtTtcSec = this.hudTbtTtcSec;
             return c;
         }
     }
@@ -213,6 +234,15 @@ final class HudSender {
             boolean idMatchRequired = true;
             boolean aaAutoReconnect = true;
             int confVer = 0;
+            int remoteCfgVer = 0;
+            boolean hudMirrorH = true;
+            boolean hudMirrorV = false;
+            int hudDayNight = 0;
+            int hudNightBrightPct = 70;
+            boolean hudTunnelFast = true;
+            boolean hudDayHbm = false;
+            boolean hudCamView = false;
+            int hudTbtTtcSec = 30;
             BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), UTF8));
             try {
                 String line;
@@ -237,6 +267,24 @@ final class HudSender {
                         aaAutoReconnect = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
                     } else if ("conf_ver".equals(k)) {
                         confVer = parseIntRange(v, 0, 0, 999);
+                    } else if ("hud_cfg_ver".equals(k)) {
+                        remoteCfgVer = parseIntRange(v, 0, 0, MAX_REMOTE_CFG_VER);
+                    } else if ("hud_mirror_h".equals(k)) {
+                        hudMirrorH = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
+                    } else if ("hud_mirror_v".equals(k)) {
+                        hudMirrorV = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
+                    } else if ("hud_day_night".equals(k)) {
+                        hudDayNight = parseIntRange(v, 0, 0, 2);
+                    } else if ("hud_night_bright".equals(k)) {
+                        hudNightBrightPct = snapNightBrightPct(parseIntRange(v, 70, 30, 90));
+                    } else if ("hud_tbt_ttc".equals(k)) {
+                        hudTbtTtcSec = snapTbtTtcSec(parseIntRange(v, 30, 10, 120));
+                    } else if ("hud_tunnel_fast".equals(k)) {
+                        hudTunnelFast = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
+                    } else if ("hud_day_hbm".equals(k)) {
+                        hudDayHbm = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
+                    } else if ("hud_cam_view".equals(k)) {
+                        hudCamView = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
                     }
                     // Legacy network keys (host, udp_port, tcp_port, transport, chud_tcp) are ignored.
                 }
@@ -250,15 +298,12 @@ final class HudSender {
                 if (hz == 15) {
                     hz = DEFAULT_HZ;
                 }
-                config.enabled = enabled;
-                config.hz = hz;
-                config.idMatchRequired = idMatchRequired;
-                config.aaAutoReconnect = aaAutoReconnect;
-                config.confVer = CURRENT_CONF_VER;
-                usbHost.setHudModeEnabled(enabled);
-                usbHost.setIdMatchRequired(idMatchRequired);
-                writeHudModeFlag(enabled);
-                saveConfig(enabled, hz, idMatchRequired, aaAutoReconnect);
+                if (confVer < 4 && hudNightBrightPct <= 50) {
+                    hudNightBrightPct = 70;
+                }
+                writeConfFile(enabled, hz, idMatchRequired, aaAutoReconnect,
+                        remoteCfgVer, hudMirrorH, hudMirrorV, hudDayNight,
+                        hudNightBrightPct, hudTunnelFast, hudDayHbm, hudCamView, hudTbtTtcSec);
                 return;
             }
             config.enabled = enabled;
@@ -266,6 +311,15 @@ final class HudSender {
             config.idMatchRequired = idMatchRequired;
             config.aaAutoReconnect = aaAutoReconnect;
             config.confVer = confVer;
+            config.remoteCfgVer = remoteCfgVer;
+            config.hudMirrorH = hudMirrorH;
+            config.hudMirrorV = hudMirrorV;
+            config.hudDayNight = hudDayNight;
+            config.hudNightBrightPct = hudNightBrightPct;
+            config.hudTunnelFast = hudTunnelFast;
+            config.hudDayHbm = hudDayHbm;
+            config.hudCamView = hudCamView;
+            config.hudTbtTtcSec = hudTbtTtcSec;
             usbHost.setHudModeEnabled(enabled);
             usbHost.setIdMatchRequired(idMatchRequired);
             writeHudModeFlag(enabled);
@@ -278,11 +332,60 @@ final class HudSender {
     }
 
     boolean saveConfig(boolean enabled, int hz, boolean idMatchRequired, boolean aaAutoReconnect) {
+        return writeConfFile(enabled, hz, idMatchRequired, aaAutoReconnect,
+                config.remoteCfgVer, config.hudMirrorH, config.hudMirrorV, config.hudDayNight,
+                config.hudNightBrightPct, config.hudTunnelFast, config.hudDayHbm, config.hudCamView,
+                config.hudTbtTtcSec);
+    }
+
+    boolean saveRemoteHudOptions(boolean mirrorH, boolean mirrorV, int dayNight,
+                                 int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView) {
+        return saveRemoteHudOptions(mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView,
+                config.hudFilmMode, config.hudTbtTtcSec);
+    }
+
+    boolean saveRemoteHudOptions(boolean mirrorH, boolean mirrorV, int dayNight,
+                                 int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView, boolean filmMode) {
+        return saveRemoteHudOptions(mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView,
+                filmMode, config.hudTbtTtcSec);
+    }
+
+    boolean saveRemoteHudOptions(boolean mirrorH, boolean mirrorV, int dayNight,
+                                 int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView,
+                                 boolean filmMode, int tbtTtcSec) {
+        int nextVer = (config.remoteCfgVer <= 0 || config.remoteCfgVer >= MAX_REMOTE_CFG_VER)
+                ? 1
+                : (config.remoteCfgVer + 1);
+        int safeDayNight = Math.max(0, Math.min(2, dayNight));
+        int safeBright = snapNightBrightPct(nightBrightPct);
+        int safeTtc = snapTbtTtcSec(tbtTtcSec);
+        config.hudFilmMode = filmMode; // Runtime-only alignment overlay; auto-resets OFF on reboot
+        return writeConfFile(config.enabled, config.hz, config.idMatchRequired, config.aaAutoReconnect,
+                nextVer, mirrorH, mirrorV, safeDayNight, safeBright, tunnelFast, dayHbm, camView, safeTtc);
+    }
+
+    private boolean writeConfFile(boolean enabled, int hz, boolean idMatchRequired, boolean aaAutoReconnect,
+                                  int remoteCfgVer, boolean hudMirrorH, boolean hudMirrorV, int hudDayNight,
+                                  int hudNightBrightPct, boolean hudTunnelFast, boolean hudDayHbm, boolean hudCamView,
+                                  int hudTbtTtcSec) {
         int safeHz = Math.max(MIN_HZ, Math.min(MAX_HZ, hz));
+        int safeDayNight = Math.max(0, Math.min(2, hudDayNight));
+        int safeBright = snapNightBrightPct(hudNightBrightPct);
+        int safeTtc = snapTbtTtcSec(hudTbtTtcSec);
+        int safeRemoteVer = Math.max(0, Math.min(MAX_REMOTE_CFG_VER, remoteCfgVer));
         String content = "enabled=" + (enabled ? "1" : "0") + "\n"
                 + "hz=" + safeHz + "\n"
                 + "id_match_gate=" + (idMatchRequired ? "1" : "0") + "\n"
                 + "aa_auto_reconnect=" + (aaAutoReconnect ? "1" : "0") + "\n"
+                + "hud_cfg_ver=" + safeRemoteVer + "\n"
+                + "hud_mirror_h=" + (hudMirrorH ? "1" : "0") + "\n"
+                + "hud_mirror_v=" + (hudMirrorV ? "1" : "0") + "\n"
+                + "hud_day_night=" + safeDayNight + "\n"
+                + "hud_night_bright=" + safeBright + "\n"
+                + "hud_tbt_ttc=" + safeTtc + "\n"
+                + "hud_tunnel_fast=" + (hudTunnelFast ? "1" : "0") + "\n"
+                + "hud_day_hbm=" + (hudDayHbm ? "1" : "0") + "\n"
+                + "hud_cam_view=" + (hudCamView ? "1" : "0") + "\n"
                 + "conf_ver=" + CURRENT_CONF_VER + "\n";
 
         try {
@@ -322,6 +425,15 @@ final class HudSender {
             config.idMatchRequired = idMatchRequired;
             config.aaAutoReconnect = aaAutoReconnect;
             config.confVer = CURRENT_CONF_VER;
+            config.remoteCfgVer = safeRemoteVer;
+            config.hudMirrorH = hudMirrorH;
+            config.hudMirrorV = hudMirrorV;
+            config.hudDayNight = safeDayNight;
+            config.hudNightBrightPct = safeBright;
+            config.hudTunnelFast = hudTunnelFast;
+            config.hudDayHbm = hudDayHbm;
+            config.hudCamView = hudCamView;
+            config.hudTbtTtcSec = safeTtc;
             usbHost.setHudModeEnabled(enabled);
             usbHost.setIdMatchRequired(idMatchRequired);
             writeHudModeFlag(enabled);
@@ -329,6 +441,21 @@ final class HudSender {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    static int snapNightBrightPct(int pct) {
+        // RGB luminance ratio for BMW orange Night palette (hardware screenBrightness stays 100%)
+        if (pct < 60) {
+            return 50;
+        }
+        if (pct < 78) {
+            return 70;
+        }
+        return 85;
+    }
+
+    static int snapTbtTtcSec(int sec) {
+        return sec >= 45 ? 60 : 30;
     }
 
     private static int parseIntRange(String s, int def, int min, int max) {
@@ -374,6 +501,46 @@ final class HudSender {
                                      int camLimit, int camDistM, boolean camSection, String lanesJson,
                                      String turnSignal, boolean bcwLeft, boolean bcwRight,
                                      String nextDir, int nextDistM, String thirdDir, int thirdDistM) {
+        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
+                0, 0, 0, 0, "", 0);
+    }
+
+    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
+                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
+                                     String turnSignal, boolean bcwLeft, boolean bcwRight,
+                                     String nextDir, int nextDistM, String thirdDir, int thirdDistM,
+                                     int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode) {
+        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
+                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
+                0, true, false, 0, 20, true, false, false);
+    }
+
+    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
+                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
+                                     String turnSignal, boolean bcwLeft, boolean bcwRight,
+                                     String nextDir, int nextDistM, String thirdDir, int thirdDistM,
+                                     int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode,
+                                     int remoteCfgVer, boolean hudMirrorH, boolean hudMirrorV, int hudDayNight,
+                                     int hudNightBrightPct, boolean hudTunnelFast, boolean hudDayHbm, boolean hudCamView) {
+        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
+                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
+                remoteCfgVer, hudMirrorH, hudMirrorV, hudDayNight, hudNightBrightPct, hudTunnelFast, hudDayHbm, hudCamView,
+                false, 30, -1, -1, -1, false, false, 0, false, "", "", 0, "D");
+    }
+
+    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
+                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
+                                     String turnSignal, boolean bcwLeft, boolean bcwRight,
+                                     String nextDir, int nextDistM, String thirdDir, int thirdDistM,
+                                     int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode,
+                                     int remoteCfgVer, boolean hudMirrorH, boolean hudMirrorV, int hudDayNight,
+                                     int hudNightBrightPct, boolean hudTunnelFast, boolean hudDayHbm, boolean hudCamView,
+                                     boolean hudFilmMode, int hudTbtTtcSec, int evBattPct, int evRangeKm, int regenLv, boolean iPedal,
+                                     boolean sccOn, int sccSet, boolean lfaOn, String holdState,
+                                     String etaText, int remainDistM, String gear) {
         int spd = Math.max(0, Math.min(399, speedKmh));
         String safeDir = (dir != null && dir.length() > 0) ? dir : "NONE";
         String safeTurn = (turnSignal != null && turnSignal.length() > 0) ? turnSignal : "NONE";
@@ -381,7 +548,7 @@ final class HudSender {
         int safeCamLimit = Math.max(0, camLimit);
         int safeCamDist = Math.max(0, camDistM);
 
-        StringBuilder sb = new StringBuilder(320);
+        StringBuilder sb = new StringBuilder(remoteCfgVer > 0 ? 544 : 448);
         sb.append("{\"type\":\"telemetry\",\"seq\":").append(seqVal)
                 .append(",\"speed_kmh\":").append(spd)
                 .append(",\"dir\":\"").append(escapeJson(safeDir)).append("\"")
@@ -392,6 +559,53 @@ final class HudSender {
                 .append(",\"turn_signal\":\"").append(escapeJson(safeTurn)).append("\"")
                 .append(",\"bcw_left\":").append(bcwLeft)
                 .append(",\"bcw_right\":").append(bcwRight);
+        if (gear != null && gear.length() > 0) {
+            sb.append(",\"gear\":\"").append(escapeJson(gear)).append("\"");
+        }
+        if (evBattPct >= 0 && evBattPct <= 100) {
+            sb.append(",\"ev_batt_pct\":").append(evBattPct);
+        }
+        if (evRangeKm >= 0 && evRangeKm < 2000) {
+            sb.append(",\"ev_range_km\":").append(evRangeKm);
+        }
+        if (regenLv >= 0 && regenLv <= 3) {
+            sb.append(",\"regen_lv\":").append(regenLv);
+        }
+        if (iPedal) {
+            sb.append(",\"i_pedal\":true");
+        }
+        if (sccOn) {
+            sb.append(",\"scc_on\":true");
+        }
+        if (sccSet >= 20 && sccSet <= 200) {
+            sb.append(",\"scc_set\":").append(sccSet);
+        }
+        if (lfaOn) {
+            sb.append(",\"lfa_on\":true");
+        }
+        if (holdState != null && holdState.length() > 0) {
+            sb.append(",\"hold\":\"").append(escapeJson(holdState)).append("\"");
+        }
+        if (etaText != null && etaText.length() > 0) {
+            sb.append(",\"eta\":\"").append(escapeJson(etaText)).append("\"");
+        }
+        if (remainDistM > 0) {
+            sb.append(",\"remain_dist_m\":").append(remainDistM);
+        }
+        if (!"NONE".equals(safeDir) || tbtEv > 0) {
+            String safeRoad = (tbtRoad != null) ? tbtRoad.trim() : "";
+            if (safeRoad.length() > 24) {
+                safeRoad = safeRoad.substring(0, 24);
+            }
+            sb.append(",\"tbt\":{\"ev\":").append(Math.max(0, tbtEv))
+                    .append(",\"side\":").append(Math.max(0, tbtSide))
+                    .append(",\"r_exit\":").append(Math.max(0, tbtExit))
+                    .append(",\"r_ang\":").append(Math.max(0, tbtAng))
+                    .append(",\"road\":\"").append(escapeJson(safeRoad)).append("\"")
+                    .append(",\"dist\":").append(safeDist)
+                    .append(",\"code\":").append(Math.max(0, tbtCode))
+                    .append('}');
+        }
         if (nextDir != null && nextDir.length() > 0 && !"NONE".equals(nextDir)) {
             sb.append(",\"next_dir\":\"").append(escapeJson(nextDir)).append("\"")
                     .append(",\"next_dist_m\":").append(Math.max(0, nextDistM));
@@ -402,6 +616,19 @@ final class HudSender {
         }
         if (lanesJson != null && lanesJson.length() > 2 && lanesJson.charAt(0) == '[') {
             sb.append(",\"lanes\":").append(lanesJson);
+        }
+        if (remoteCfgVer > 0) {
+            sb.append(",\"cfg\":{\"v\":").append(remoteCfgVer)
+                    .append(",\"mh\":").append(hudMirrorH ? 1 : 0)
+                    .append(",\"mv\":").append(hudMirrorV ? 1 : 0)
+                    .append(",\"dn\":").append(Math.max(0, Math.min(2, hudDayNight)))
+                    .append(",\"nb\":").append(Math.max(30, Math.min(90, hudNightBrightPct)))
+                    .append(",\"tf\":").append(hudTunnelFast ? 1 : 0)
+                    .append(",\"hbm\":").append(hudDayHbm ? 1 : 0)
+                    .append(",\"cam\":").append(hudCamView ? 1 : 0)
+                    .append(",\"film\":").append(hudFilmMode ? 1 : 0)
+                    .append(",\"ttc\":").append(snapTbtTtcSec(hudTbtTtcSec))
+                    .append('}');
         }
         sb.append('}');
         return sb.toString();
@@ -458,13 +685,42 @@ final class HudSender {
                           int camLimit, int camDistM, boolean camSection, String lanesJson,
                           String turnSignal, boolean bcwLeft, boolean bcwRight,
                           String nextDir, int nextDistM, String thirdDir, int thirdDistM) {
+        return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
+                0, 0, 0, 0, "", 0);
+    }
+
+    boolean sendTelemetry(int speedKmh, String dir, int distM,
+                          int camLimit, int camDistM, boolean camSection, String lanesJson,
+                          String turnSignal, boolean bcwLeft, boolean bcwRight,
+                          String nextDir, int nextDistM, String thirdDir, int thirdDistM,
+                          int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode) {
+        return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
+                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
+                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
+                -1, -1, -1, false, false, 0, false, "", "", 0, "D");
+    }
+
+    boolean sendTelemetry(int speedKmh, String dir, int distM,
+                          int camLimit, int camDistM, boolean camSection, String lanesJson,
+                          String turnSignal, boolean bcwLeft, boolean bcwRight,
+                          String nextDir, int nextDistM, String thirdDir, int thirdDistM,
+                          int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode,
+                          int evBattPct, int evRangeKm, int regenLv, boolean iPedal,
+                          boolean sccOn, int sccSet, boolean lfaOn, String holdState,
+                          String etaText, int remainDistM, String gear) {
         loadConfig(false);
         if (!config.enabled || closed) {
             return false;
         }
         long s = seq.incrementAndGet();
         String json = buildTelemetryJson(s, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM);
+                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
+                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
+                config.remoteCfgVer, config.hudMirrorH, config.hudMirrorV, config.hudDayNight,
+                config.hudNightBrightPct, config.hudTunnelFast, config.hudDayHbm, config.hudCamView,
+                config.hudFilmMode, config.hudTbtTtcSec, evBattPct, evRangeKm, regenLv, iPedal,
+                sccOn, sccSet, lfaOn, holdState, etaText, remainDistM, gear);
         if (usbHost.sendL2Json(HudUsbHost.L2_TYPE_HUD_JSON, json)) {
             txCount.incrementAndGet();
             return true;

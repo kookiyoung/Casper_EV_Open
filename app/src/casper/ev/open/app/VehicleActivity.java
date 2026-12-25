@@ -264,6 +264,25 @@ public class VehicleActivity extends Activity {
     Button e4;
     TextView[] e5;
     View f;
+    View eqPage;
+    EqCurveView eqCurveView;
+    Button eqEnableBtn;
+    Button eqAbBtn;
+    Button eqAutoHeadBtn;
+    Button[] eqPresetBtns = new Button[EqAudioManager.PRESET_NAMES.length];
+    SeekBar[] eqBandBars = new SeekBar[EqAudioManager.BAND_COUNT];
+    TextView[] eqBandVals = new TextView[EqAudioManager.BAND_COUNT];
+    TextView eqSummaryTv;
+    TextView eqBackendTv;
+    TextView eqPreampValTv;
+    SeekBar eqPreampBar;
+    TextView eqBassValTv;
+    SeekBar eqBassBar;
+    TextView eqSpatialValTv;
+    SeekBar eqSpatialBar;
+    TextView eqLoudValTv;
+    SeekBar eqLoudBar;
+    Button eqTabBtn;
     View inspectPage;
     View logPage;
     int logPeriodDays = 7;
@@ -443,10 +462,10 @@ public class VehicleActivity extends Activity {
     static int n7 = StatusActivity.T0;
     static int o7 = StatusActivity.U0;
     static final String[] p7 = {"운전석", "조수석", "뒤 왼쪽", "뒤 가운데", "뒤 오른쪽"};
-    static final String[] q7 = {"홈", "주행 정보", "차량 · 편의", "주행 요약", "앰비언트", "EV 설정", "충전 모드", "유틸리티", "배터리", "드라이빙 로그", "설정", "닫기"};
-    static final String[] r7 = {"홈", "주행", "차량", "요약", "무드", "EV", "충전", "차박", "배터리", "로그", "설정", "닫기"};
+    static final String[] q7 = {"홈", "주행 정보", "차량 · 편의", "주행 요약", "앰비언트", "EQ", "EV 설정", "충전 모드", "유틸리티", "배터리", "드라이빙 로그", "설정", "닫기"};
+    static final String[] r7 = {"홈", "주행", "차량", "요약", "무드", "EQ", "EV", "충전", "차박", "배터리", "로그", "설정", "닫기"};
     static int s7 = -14736341;
-    static final String[] t7 = {"", "주행 정보", "차량 · 편의", "주행 요약", "앰비언트", "EV 설정", "충전 모드", "휴식 · 차박 · 유틸리티 모드", "고전압 배터리", "드라이빙 로그"};
+    static final String[] t7 = {"", "주행 정보", "차량 · 편의", "주행 요약", "앰비언트", "이퀄라이저 · 사운드 엔진", "EV 설정", "충전 모드", "휴식 · 차박 · 유틸리티 모드", "고전압 배터리", "드라이빙 로그"};
     static final int[] u7 = {31, 33, 36, 5};
     static final int[] v7 = {-20378, -8462176, -42406, -5665793};
     static final String[] w7 = {"구동", "공조", "전장", "배터리 관리"};
@@ -564,7 +583,7 @@ public class VehicleActivity extends Activity {
 
     static boolean switchTabIfActive(final int tab) {
         final VehicleActivity act = activeInstance;
-        if (act == null || tab < 0 || tab > 9) {
+        if (act == null || tab < 0 || tab > 10) {
             return false;
         }
         act.runOnUiThread(new Runnable() {
@@ -4409,7 +4428,7 @@ public class VehicleActivity extends Activity {
         if (this.k == 4) {
             o1(i2);
         }
-        if (this.k == 5) {
+        if (this.k == 6) {
             charSequence = "✗";
             if (System.currentTimeMillis() - this.D6 > 5000) {
                 this.f84a.post(this.G6);
@@ -6202,26 +6221,29 @@ public class VehicleActivity extends Activity {
                 this.i3 = i2;
             }
             this.k = i;
-            this.c = i == 8;
+            this.c = i == 9;
             View view = this.j3;
             if (view != null) {
                 view.setVisibility(8);
             }
-            View[] viewArr = {this.g, this.e, this.v4, this.d4, this.J2, this.o6, this.d2, this.c2, this.f, this.logPage};
-            Button[] buttonArr = {this.j, this.h, this.w4, this.e4, this.K2, this.p6, this.b2, this.a2, this.i, this.A2[9]};
+            View[] viewArr = {this.g, this.e, this.v4, this.d4, this.J2, this.eqPage, this.o6, this.d2, this.c2, this.f, this.logPage};
+            Button[] buttonArr = {this.j, this.h, this.w4, this.e4, this.K2, this.eqTabBtn, this.p6, this.b2, this.a2, this.i, this.A2[10]};
             int i3 = 0;
-            while (i3 < 10) {
+            while (i3 < 11) {
                 viewArr[i3].setVisibility(i3 == i ? 0 : 8);
                 k2(buttonArr[i3], i3 == i);
                 i3++;
             }
             Button[] buttonArr2 = this.A2;
             if (buttonArr2 != null) {
-                k2(buttonArr2[10], false);
-                k2(this.A2[11], false);
+                k2(buttonArr2[11], false);
+                k2(this.A2[12], false);
             }
-            if (i == 9) {
+            if (i == 10) {
                 refreshDrivingLogUi();
+            }
+            if (i == 5) {
+                refreshEqUi();
             }
             boolean z = i == 0;
             int i4 = z ? 0 : 8;
@@ -6239,13 +6261,13 @@ public class VehicleActivity extends Activity {
             }
             this.m2.setVisibility(i5);
             this.m2.setText(t7[i]);
-            if (i == 6) {
+            if (i == 7) {
                 H1();
             }
             if (i == 4) {
                 p1();
             }
-            if (i == 5) {
+            if (i == 6) {
                 this.D6 = 0L;
                 this.f84a.removeCallbacks(this.G6);
                 this.f84a.post(this.G6);
@@ -6261,13 +6283,13 @@ public class VehicleActivity extends Activity {
             if (i == 2 && this.lastSnapMap != null) {
                 T1(this.lastSnapMap);
             }
-            if (i == 0 || i == 7) {
+            if (i == 0 || i == 8) {
                 X1(this.lastSnapC, this.lastSnapMap);
             }
             if (i == 0) {
                 P0();
             }
-            if (i == 1 || i == 7) {
+            if (i == 1 || i == 8) {
                 syncSpeedGraphs();
             }
             // 보이는 페이지가 홈(0)/주행(1)일 때 20Hz(50ms) 독립 속도계 루프 가동
@@ -6381,7 +6403,7 @@ public class VehicleActivity extends Activity {
     void b2(int i, boolean z) {
         boolean z2;
         Bitmap bitmap = null;
-        View[] viewArr = {this.g, this.e, this.v4, this.d4, this.J2, this.o6, this.d2, this.c2, this.f, this.logPage};
+        View[] viewArr = {this.g, this.e, this.v4, this.d4, this.J2, this.eqPage, this.o6, this.d2, this.c2, this.f, this.logPage};
         View view = viewArr[this.k];
         int width = view.getWidth();
         int height = view.getHeight();
@@ -6846,14 +6868,14 @@ public class VehicleActivity extends Activity {
     void k2(Button button, boolean z) {
         Drawable colorDrawable;
         if (button.getTag() instanceof Integer) {
-            int id = (button.getId() < 7000 || button.getId() >= 7012) ? 0 : button.getId() - 7000;
+            int id = (button.getId() < 7000 || button.getId() >= 7013) ? 0 : button.getId() - 7000;
             int intValue = ((Integer) button.getTag()).intValue();
             button.setCompoundDrawablePadding(0);
             if (casper.ev.open.app.M0.isCardsLayout()) {
                 button.setText("");
                 button.setTextSize(0, 1.0f);
                 button.setPadding(0, 0, 0, 0);
-                if (id <= 9) {
+                if (id <= 10) {
                     button.setCompoundDrawables(null, null, null, null);
                     button.setBackgroundDrawable(new Y0(this, z ? -1 : 1728053247, n0(4.0f), n0(z ? 34.0f : 24.0f), true));
                     return;
@@ -6865,7 +6887,7 @@ public class VehicleActivity extends Activity {
                     return;
                 }
             }
-            if (casper.ev.open.app.M0.isSplitLayout() && id >= 1 && id <= 9) {
+            if (casper.ev.open.app.M0.isSplitLayout() && id >= 1 && id <= 10) {
                 button.setText(q7[id]);
                 button.setTextSize(2, 15.0f);
                 button.setTypeface(Typeface.create(z ? "sans-serif-medium" : "sans-serif", 0));
@@ -7010,12 +7032,12 @@ public class VehicleActivity extends Activity {
             linearLayout.setPadding(n0(30.0f), 0, n0(26.0f), 0);
             linearLayout.addView(new View(this), new LinearLayout.LayoutParams(n0(112.0f), 1));
             linearLayout.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
-            for (int i = 0; i <= 9; i++) {
-                linearLayout.addView(buttonArr[i], h(46));
+            for (int i = 0; i <= 10; i++) {
+                linearLayout.addView(buttonArr[i], h(44));
             }
             linearLayout.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
-            linearLayout.addView(buttonArr[10], h(56));
             linearLayout.addView(buttonArr[11], h(56));
+            linearLayout.addView(buttonArr[12], h(56));
             return linearLayout;
         }
         if (casper.ev.open.app.M0.isSplitLayout()) {
@@ -7045,24 +7067,24 @@ public class VehicleActivity extends Activity {
             layoutParams.leftMargin = n0(10.0f);
             layoutParams.rightMargin = n0(16.0f);
             linearLayout.addView(view, layoutParams);
-            for (int i2 = 1; i2 <= 9; i2++) {
+            for (int i2 = 1; i2 <= 10; i2++) {
                 linearLayout.addView(buttonArr[i2], new LinearLayout.LayoutParams(0, -1, 1.0f));
             }
             linearLayout.addView(R(true), h(110));
-            linearLayout.addView(buttonArr[10], h(60));
             linearLayout.addView(buttonArr[11], h(60));
+            linearLayout.addView(buttonArr[12], h(60));
             return linearLayout;
         }
         if (str.equals("rivian")) {
             linearLayout.setPadding(n0(18.0f), 0, n0(18.0f), n0(6.0f));
             linearLayout.addView(R(true), h(170));
             linearLayout.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
-            for (int i3 = 0; i3 <= 9; i3++) {
-                linearLayout.addView(buttonArr[i3], h(62));
+            for (int i3 = 0; i3 <= 10; i3++) {
+                linearLayout.addView(buttonArr[i3], h(58));
             }
             linearLayout.addView(new View(this), h(20));
-            linearLayout.addView(buttonArr[10], h(60));
-            linearLayout.addView(buttonArr[11], h(60));
+            linearLayout.addView(buttonArr[11], h(58));
+            linearLayout.addView(buttonArr[12], h(58));
             linearLayout.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
             linearLayout.addView(R(false), h(170));
             return linearLayout;
@@ -7087,15 +7109,14 @@ public class VehicleActivity extends Activity {
         linearLayout.setPadding(n0(30.0f), 0, n0(30.0f), n0(4.0f));
         linearLayout.addView(R(true), h(190));
         linearLayout.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
-        int[] iArr = {1, 2, 3, 0, 4, 5, 6, 7, 8};
-        int i4 = 0;
-        for (int i5 = 9; i4 < i5; i5 = 9) {
-            linearLayout.addView(buttonArr[iArr[i4]], h(66));
-            i4++;
+        int[] iArr = {1, 2, 3, 0, 4, 5, 6, 7, 8, 9};
+        for (int i4 = 0; i4 < iArr.length; i4++) {
+            linearLayout.addView(buttonArr[iArr[i4]], h(58));
         }
         linearLayout.addView(new View(this), h(24));
-        linearLayout.addView(buttonArr[9], h(60));
-        linearLayout.addView(buttonArr[10], h(60));
+        linearLayout.addView(buttonArr[10], h(58));
+        linearLayout.addView(buttonArr[11], h(58));
+        linearLayout.addView(buttonArr[12], h(58));
         linearLayout.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
         linearLayout.addView(R(false), h(190));
         return linearLayout;
@@ -7580,6 +7601,343 @@ public class VehicleActivity extends Activity {
         F2.addView(l2, lp2);
         linearLayout.addView(F2, D2(1.0f, 14));
         return linearLayout;
+    }
+
+    View oEqTab() {
+        final EqAudioManager eq = EqAudioManager.get(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(1);
+
+        LinearLayout topCard = F();
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(0);
+        topRow.setGravity(16);
+
+        this.eqEnableBtn = new Button(this);
+        this.eqEnableBtn.setTextSize(1, 13.0f);
+        this.eqEnableBtn.setAllCaps(false);
+        this.eqEnableBtn.setPadding(n0(14.0f), n0(7.0f), n0(14.0f), n0(7.0f));
+        this.eqEnableBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                eq.setEnabled(!eq.isEnabled());
+                refreshEqUi();
+            }
+        });
+        topRow.addView(this.eqEnableBtn, new LinearLayout.LayoutParams(-2, -2));
+
+        this.eqAbBtn = new Button(this);
+        this.eqAbBtn.setTextSize(1, 13.0f);
+        this.eqAbBtn.setAllCaps(false);
+        this.eqAbBtn.setPadding(n0(14.0f), n0(7.0f), n0(14.0f), n0(7.0f));
+        this.eqAbBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                eq.toggleAbBypass();
+                refreshEqUi();
+            }
+        });
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(-2, -2);
+        abLp.leftMargin = n0(8.0f);
+        topRow.addView(this.eqAbBtn, abLp);
+
+        this.eqAutoHeadBtn = new Button(this);
+        this.eqAutoHeadBtn.setTextSize(1, 12.5f);
+        this.eqAutoHeadBtn.setAllCaps(false);
+        this.eqAutoHeadBtn.setPadding(n0(12.0f), n0(7.0f), n0(12.0f), n0(7.0f));
+        this.eqAutoHeadBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                eq.setAutoHeadroom(!eq.isAutoHeadroom());
+                refreshEqUi();
+            }
+        });
+        LinearLayout.LayoutParams ahLp = new LinearLayout.LayoutParams(-2, -2);
+        ahLp.leftMargin = n0(8.0f);
+        topRow.addView(this.eqAutoHeadBtn, ahLp);
+
+        LinearLayout infoCol = new LinearLayout(this);
+        infoCol.setOrientation(1);
+        infoCol.setPadding(n0(14.0f), 0, 0, 0);
+        this.eqSummaryTv = m2(13.5f, f7, true);
+        this.eqSummaryTv.setSingleLine(true);
+        this.eqSummaryTv.setEllipsize(TextUtils.TruncateAt.END);
+        this.eqBackendTv = m2(11.0f, h7, false);
+        this.eqBackendTv.setSingleLine(true);
+        this.eqBackendTv.setEllipsize(TextUtils.TruncateAt.END);
+        infoCol.addView(this.eqSummaryTv);
+        infoCol.addView(this.eqBackendTv);
+        topRow.addView(infoCol, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        topCard.addView(topRow);
+
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(0);
+        for (int p = 0; p < EqAudioManager.PRESET_NAMES.length; p++) {
+            final int pIdx = p;
+            Button pb = new Button(this);
+            pb.setText(EqAudioManager.PRESET_NAMES[p]);
+            pb.setTextSize(1, 12.0f);
+            pb.setAllCaps(false);
+            pb.setPadding(n0(6.0f), n0(6.0f), n0(6.0f), n0(6.0f));
+            pb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    eq.selectPreset(pIdx);
+                    refreshEqUi();
+                }
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, n0(34.0f), 1.0f);
+            if (p > 0) plp.leftMargin = n0(6.0f);
+            presetRow.addView(pb, plp);
+            this.eqPresetBtns[p] = pb;
+        }
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(-1, -2);
+        prLp.topMargin = n0(8.0f);
+        topCard.addView(presetRow, prLp);
+        root.addView(topCard, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout midRow = new LinearLayout(this);
+        midRow.setOrientation(0);
+        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(-1, 0, 1.0f);
+        midLp.topMargin = n0(8.0f);
+
+        LinearLayout leftCard = F();
+        this.eqCurveView = new EqCurveView(this);
+        leftCard.addView(this.eqCurveView, new LinearLayout.LayoutParams(-1, n0(118.0f)));
+
+        LinearLayout bandGrid = new LinearLayout(this);
+        bandGrid.setOrientation(0);
+        for (int b = 0; b < EqAudioManager.BAND_COUNT; b++) {
+            final int bandIdx = b;
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(1);
+            col.setGravity(1);
+            col.setPadding(n0(2.0f), n0(4.0f), n0(2.0f), n0(2.0f));
+            TextView tvLbl = m2(11.0f, g7, true);
+            tvLbl.setText(EqAudioManager.BAND_LABELS[b]);
+            tvLbl.setGravity(17);
+            col.addView(tvLbl);
+
+            TextView tvVal = m2(11.0f, m7, true);
+            tvVal.setGravity(17);
+            this.eqBandVals[b] = tvVal;
+            col.addView(tvVal);
+
+            SeekBar sb = new SeekBar(this);
+            sb.setMax(48);
+            sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (fromUser) {
+                        float db = (progress - 24) * 0.5f;
+                        eq.setBandDb(bandIdx, db);
+                        refreshEqUi();
+                    }
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+            this.eqBandBars[b] = sb;
+            col.addView(sb, new LinearLayout.LayoutParams(-1, -2));
+
+            Button plusBtn = new Button(this);
+            plusBtn.setText("+");
+            plusBtn.setTextSize(1, 13.0f);
+            plusBtn.setTextColor(f7);
+            plusBtn.setBackgroundDrawable(J1(j7, i7, 6));
+            plusBtn.setPadding(0, 0, 0, 0);
+            plusBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    float[] cur = eq.getBandsCopy();
+                    eq.setBandDb(bandIdx, cur[bandIdx] + 0.5f);
+                    refreshEqUi();
+                }
+            });
+            col.addView(plusBtn, new LinearLayout.LayoutParams(-1, n0(28.0f)));
+
+            Button minusBtn = new Button(this);
+            minusBtn.setText("−");
+            minusBtn.setTextSize(1, 13.0f);
+            minusBtn.setTextColor(f7);
+            minusBtn.setBackgroundDrawable(J1(j7, i7, 6));
+            minusBtn.setPadding(0, 0, 0, 0);
+            minusBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    float[] cur = eq.getBandsCopy();
+                    eq.setBandDb(bandIdx, cur[bandIdx] - 0.5f);
+                    refreshEqUi();
+                }
+            });
+            LinearLayout.LayoutParams mblp = new LinearLayout.LayoutParams(-1, n0(28.0f));
+            mblp.topMargin = n0(3.0f);
+            col.addView(minusBtn, mblp);
+
+            bandGrid.addView(col, new LinearLayout.LayoutParams(0, -1, 1.0f));
+        }
+        LinearLayout.LayoutParams bgLp = new LinearLayout.LayoutParams(-1, 0, 1.0f);
+        bgLp.topMargin = n0(6.0f);
+        leftCard.addView(bandGrid, bgLp);
+        midRow.addView(leftCard, new LinearLayout.LayoutParams(0, -1, 2.5f));
+
+        LinearLayout rightCard = F();
+        d1(rightCard, "프리앰프 · 음장 보정");
+
+        this.eqPreampValTv = a1(rightCard, "프리앰프 (Preamp)");
+        this.eqPreampBar = new SeekBar(this);
+        this.eqPreampBar.setMax(36);
+        this.eqPreampBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) {
+                    eq.setUserPreampDb((progress - 24) * 0.5f);
+                    refreshEqUi();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        rightCard.addView(this.eqPreampBar, t2(2));
+
+        this.eqBassValTv = a1(rightCard, "저음 보강 (Bass Boost)");
+        this.eqBassBar = new SeekBar(this);
+        this.eqBassBar.setMax(100);
+        this.eqBassBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) {
+                    eq.setBassBoostPct(progress);
+                    refreshEqUi();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        rightCard.addView(this.eqBassBar, t2(2));
+
+        this.eqSpatialValTv = a1(rightCard, "입체 음장 (Spatializer)");
+        this.eqSpatialBar = new SeekBar(this);
+        this.eqSpatialBar.setMax(100);
+        this.eqSpatialBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) {
+                    eq.setSpatialPct(progress);
+                    refreshEqUi();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        rightCard.addView(this.eqSpatialBar, t2(2));
+
+        this.eqLoudValTv = a1(rightCard, "저음량 라우드니스");
+        this.eqLoudBar = new SeekBar(this);
+        this.eqLoudBar.setMax(100);
+        this.eqLoudBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) {
+                    eq.setLoudnessPct(progress);
+                    refreshEqUi();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        rightCard.addView(this.eqLoudBar, t2(2));
+
+        rightCard.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1.0f));
+        t0(rightCard, "Gen5W-EQ-Engine / Seltos Suite 설계 반영\n· 순정 mediaserver 재시작 없이 안전 적용\n· 후방카메라 전환과 충돌 없음\n· '캐스퍼 6스피커'는 250Hz 도어 공진 억제 + 중고역 보정", 11.5f, h7, false, 6);
+
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, -1, 1.0f);
+        rLp.leftMargin = n0(10.0f);
+        midRow.addView(rightCard, rLp);
+        root.addView(midRow, midLp);
+
+        refreshEqUi();
+        return root;
+    }
+
+    void refreshEqUi() {
+        if (this.eqPage == null) {
+            return;
+        }
+        EqAudioManager eq = EqAudioManager.get(this);
+        boolean on = eq.isEnabled();
+        boolean bypass = eq.isAbBypassFlat();
+        boolean active = on && !bypass;
+        if (this.eqEnableBtn != null) {
+            this.eqEnableBtn.setText(on ? "EQ: ON" : "EQ: OFF");
+            this.eqEnableBtn.setTextColor(on ? d7 : g7);
+            this.eqEnableBtn.setBackgroundDrawable(J1(on ? l7 : j7, on ? l7 : i7, 8));
+        }
+        if (this.eqAbBtn != null) {
+            this.eqAbBtn.setText(bypass ? "A/B: 순정 비교 중" : "A/B: 보정 듣기");
+            this.eqAbBtn.setTextColor(bypass ? d7 : f7);
+            this.eqAbBtn.setBackgroundDrawable(J1(bypass ? n7 : j7, bypass ? n7 : i7, 8));
+        }
+        if (this.eqAutoHeadBtn != null) {
+            boolean ah = eq.isAutoHeadroom();
+            this.eqAutoHeadBtn.setText(ah ? "클리핑 방지: ON" : "클리핑 방지: OFF");
+            this.eqAutoHeadBtn.setTextColor(ah ? m7 : g7);
+            this.eqAutoHeadBtn.setBackgroundDrawable(J1(j7, ah ? m7 : i7, 8));
+        }
+        if (this.eqSummaryTv != null) {
+            this.eqSummaryTv.setText(eq.getSummaryText());
+        }
+        if (this.eqBackendTv != null) {
+            this.eqBackendTv.setText(eq.getBackendStatus());
+        }
+        int pIdx = eq.getPresetIndex();
+        for (int i = 0; i < this.eqPresetBtns.length; i++) {
+            Button b = this.eqPresetBtns[i];
+            if (b != null) {
+                boolean sel = (i == pIdx) && !bypass;
+                b.setTextColor(sel ? d7 : f7);
+                b.setBackgroundDrawable(J1(sel ? m7 : j7, sel ? m7 : i7, 8));
+            }
+        }
+        float[] bands = eq.getBandsCopy();
+        for (int b = 0; b < EqAudioManager.BAND_COUNT; b++) {
+            if (this.eqBandVals[b] != null) {
+                this.eqBandVals[b].setText(String.format(Locale.US, "%+.1f", Float.valueOf(bands[b])));
+                this.eqBandVals[b].setTextColor(active ? (bands[b] > 0.05f ? m7 : bands[b] < -0.05f ? n7 : f7) : h7);
+            }
+            if (this.eqBandBars[b] != null) {
+                this.eqBandBars[b].setProgress(Math.round(bands[b] * 2f) + 24);
+            }
+        }
+        float userPre = eq.getUserPreampDb();
+        float effPre = eq.getEffectivePreampDb();
+        if (this.eqPreampValTv != null) {
+            this.eqPreampValTv.setText(String.format(Locale.US, "%+.1f dB (실제 %+.1f)", Float.valueOf(userPre), Float.valueOf(effPre)));
+        }
+        if (this.eqPreampBar != null) {
+            this.eqPreampBar.setProgress(Math.round(userPre * 2f) + 24);
+        }
+        if (this.eqBassValTv != null) {
+            this.eqBassValTv.setText(eq.getBassBoostPct() + "%");
+        }
+        if (this.eqBassBar != null) {
+            this.eqBassBar.setProgress(eq.getBassBoostPct());
+        }
+        if (this.eqSpatialValTv != null) {
+            this.eqSpatialValTv.setText(eq.getSpatialPct() + "%");
+        }
+        if (this.eqSpatialBar != null) {
+            this.eqSpatialBar.setProgress(eq.getSpatialPct());
+        }
+        if (this.eqLoudValTv != null) {
+            this.eqLoudValTv.setText(eq.getLoudnessPct() + "%");
+        }
+        if (this.eqLoudBar != null) {
+            this.eqLoudBar.setProgress(eq.getLoudnessPct());
+        }
+        if (this.eqCurveView != null) {
+            this.eqCurveView.setCurve(bands, active, effPre);
+        }
     }
 
     View oDrivingLog() {
@@ -8308,6 +8666,12 @@ public class VehicleActivity extends Activity {
         if (!A7 && DrivingLogService.isEnabled(this)) {
             DrivingLogService.start(this);
         }
+        if (!A7) {
+            try {
+                EqAudioManager.get(this);
+            } catch (Throwable ignored) {
+            }
+        }
         FrameLayout frameLayout = new FrameLayout(this);
         C0059o2.sAssets = getAssets();
         this.bgDrawable = new C0059o2(casper.ev.open.app.M0.c, getResources().getDisplayMetrics().density);
@@ -8324,6 +8688,7 @@ public class VehicleActivity extends Activity {
         this.a2 = G1("차박");
         this.b2 = G1("충전 모드");
         this.K2 = G1("앰비언트");
+        this.eqTabBtn = G1("EQ");
         this.e4 = G1("주행 요약");
         this.p6 = G1("EV 설정");
         Button logBtn = G1("드라이빙 로그");
@@ -8336,23 +8701,25 @@ public class VehicleActivity extends Activity {
         Button button5 = this.a2;
         Button button6 = this.b2;
         Button button7 = this.K2;
+        Button buttonEq = this.eqTabBtn;
         Button button8 = this.e4;
         Button button9 = this.p6;
-        Button[] buttonArr = new Button[12];
+        Button[] buttonArr = new Button[13];
         buttonArr[0] = button;
         buttonArr[1] = button2;
         buttonArr[c2] = button3;
         buttonArr[c] = button8;
         buttonArr[4] = button7;
-        buttonArr[5] = button9;
-        buttonArr[6] = button6;
-        buttonArr[7] = button5;
-        buttonArr[8] = button4;
-        buttonArr[9] = logBtn;
-        buttonArr[10] = G1;
-        buttonArr[11] = G12;
-        int[] iArr = {1, 25, 2, 38, 30, 15, 16, 6, 3, 38, 9, 14};
-        for (int i3 = 0; i3 < 12; i3++) {
+        buttonArr[5] = buttonEq;
+        buttonArr[6] = button9;
+        buttonArr[7] = button6;
+        buttonArr[8] = button5;
+        buttonArr[9] = button4;
+        buttonArr[10] = logBtn;
+        buttonArr[11] = G1;
+        buttonArr[12] = G12;
+        int[] iArr = {1, 25, 2, 38, 30, 21, 15, 16, 6, 3, 38, 9, 14};
+        for (int i3 = 0; i3 < 13; i3++) {
             buttonArr[i3].setTag(Integer.valueOf(iArr[i3]));
             buttonArr[i3].setId(i3 + 7000);
             Button button10 = buttonArr[i3];
@@ -8488,7 +8855,7 @@ public class VehicleActivity extends Activity {
         if (getIntent() != null) {
             i2 = 0;
             if (getIntent().getBooleanExtra("battery", false)) {
-                min = 8;
+                min = 9;
                 frameLayout.getViewTreeObserver().addOnPreDrawListener(new I1(this, frameLayout, new RunnableC0088x1(this, linearLayout2, layoutParams, min)));
                 this.j.setOnClickListener(new ViewOnClickListenerC0015d2(this));
                 this.h.setOnClickListener(new ViewOnClickListenerC0043k2(this));
@@ -8497,12 +8864,18 @@ public class VehicleActivity extends Activity {
                 this.a2.setOnClickListener(new ViewOnClickListenerC0055n2(this));
                 this.b2.setOnClickListener(new O0(this));
                 this.K2.setOnClickListener(new P0(this));
+                this.eqTabBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        VehicleActivity.this.Z1(5);
+                    }
+                });
                 this.e4.setOnClickListener(new Q0(this));
                 this.p6.setOnClickListener(new R0(this));
                 logBtn.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        VehicleActivity.this.Z1(9);
+                        VehicleActivity.this.Z1(10);
                     }
                 });
                 G12.setOnClickListener(new S0(this));
@@ -8510,7 +8883,7 @@ public class VehicleActivity extends Activity {
         } else {
             i2 = 0;
         }
-        min = (getIntent() == null || getIntent().getIntExtra("tab", i2) <= 0) ? 0 : Math.min(9, getIntent().getIntExtra("tab", i2));
+        min = (getIntent() == null || getIntent().getIntExtra("tab", i2) <= 0) ? 0 : Math.min(10, getIntent().getIntExtra("tab", i2));
         frameLayout.getViewTreeObserver().addOnPreDrawListener(new I1(this, frameLayout, new RunnableC0088x1(this, linearLayout2, layoutParams, min)));
         this.j.setOnClickListener(new ViewOnClickListenerC0015d2(this));
         this.h.setOnClickListener(new ViewOnClickListenerC0043k2(this));
@@ -8519,12 +8892,18 @@ public class VehicleActivity extends Activity {
         this.a2.setOnClickListener(new ViewOnClickListenerC0055n2(this));
         this.b2.setOnClickListener(new O0(this));
         this.K2.setOnClickListener(new P0(this));
+        this.eqTabBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                VehicleActivity.this.Z1(5);
+            }
+        });
         this.e4.setOnClickListener(new Q0(this));
         this.p6.setOnClickListener(new R0(this));
         logBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                VehicleActivity.this.Z1(9);
+                VehicleActivity.this.Z1(10);
             }
         });
         G12.setOnClickListener(new S0(this));
@@ -8535,8 +8914,8 @@ public class VehicleActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null) {
-            int tab = intent.getBooleanExtra("battery", false) ? 8 : intent.getIntExtra("tab", -1);
-            if (tab >= 0 && tab <= 9) {
+            int tab = intent.getBooleanExtra("battery", false) ? 9 : intent.getIntExtra("tab", -1);
+            if (tab >= 0 && tab <= 10) {
                 if (this.S6) {
                     Z1(tab);
                 } else {
@@ -9320,7 +9699,7 @@ public class VehicleActivity extends Activity {
     }
 
     void s2() {
-        int i = 11;
+        int i = 12;
         int i2 = 1;
         View view = this.j3;
         if (view != null && view.getVisibility() == 0) {
@@ -9336,8 +9715,8 @@ public class VehicleActivity extends Activity {
             TextView m2 = m2(22.0f, f7, true);
             m2.setText("전체 메뉴");
             linearLayout.addView(m2);
-            int[] iArr = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-            int[] iArr2 = {1, 25, 2, 38, 30, 15, 16, 6, 3, 38, 9};
+            int[] iArr = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+            int[] iArr2 = {1, 25, 2, 38, 30, 21, 15, 16, 6, 3, 38, 9};
             LinearLayout linearLayout2 = null;
             int i3 = 0;
             while (i3 < i) {
@@ -9367,10 +9746,10 @@ public class VehicleActivity extends Activity {
                 layoutParams2.leftMargin = i4 == 0 ? 0 : n0(18.0f);
                 linearLayout2.addView(linearLayout3, layoutParams2);
                 i3++;
-                i = 11;
+                i = 12;
                 i2 = 1;
             }
-            for (int i6 = 11; i6 % 4 != 0; i6++) {
+            for (int i6 = 12; i6 % 4 != 0; i6++) {
                 LinearLayout.LayoutParams layoutParams3 = new LinearLayout.LayoutParams(0, -1, 1.0f);
                 layoutParams3.leftMargin = n0(18.0f);
                 linearLayout2.addView(new View(this), layoutParams3);

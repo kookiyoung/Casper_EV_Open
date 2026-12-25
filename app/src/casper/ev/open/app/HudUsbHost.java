@@ -409,14 +409,8 @@ final class HudUsbHost {
         }
         int vid = dev.getVendorId();
         int pid = dev.getProductId();
-        // Hard-block Casper EV built-in telematics modem (1d74:*), Apple CarPlay, and Google AOA
-        if (vid == VID_TELEMATICS_MODEM) {
-            return true;
-        }
-        if (vid == VID_APPLE) {
-            return true;
-        }
-        if (vid == VID_GOOGLE_AOA && pid >= PID_AOA_MIN && pid <= PID_AOA_MAX) {
+        // Hard-block Casper EV built-in telematics modem (1d74:*), Apple CarPlay, and all Google (18d1:*) devices
+        if (vid == VID_TELEMATICS_MODEM || vid == VID_APPLE || vid == VID_GOOGLE_AOA) {
             return true;
         }
         return false;

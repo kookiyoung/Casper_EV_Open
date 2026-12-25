@@ -361,6 +361,13 @@ final class AaTurnsFit implements AaTbt {
         }
         if (i2 == 32) {
             if (str == null || str.length() == 0) {
+                this.destArrived = false;
+                this.laneKey = "";
+                this.lastHudLanesJson = null;
+                if (this.laneFrameShown) {
+                    lanesClear("dest");
+                }
+                broadcastHudLanes("");
                 this.destName = "";
                 sendDestName();
                 this.destName = null;
@@ -369,6 +376,13 @@ final class AaTurnsFit implements AaTbt {
                     this.estPoint = i4;
                 }
                 if (!str.equals(this.destName)) {
+                    this.destArrived = false;
+                    this.laneKey = "";
+                    this.lastHudLanesJson = null;
+                    if (this.laneFrameShown) {
+                        lanesClear("dest");
+                    }
+                    broadcastHudLanes("");
                     this.destName = str;
                     sendDestName();
                 }
@@ -639,8 +653,12 @@ final class AaTurnsFit implements AaTbt {
                     broadcastHudTbt(true);
                 }
                 return false;
+            case FERRY_TRAIN /* 17 */:
+                if (this.navLive && !this.focusNative && !this.rerouting) {
+                    broadcastHudTbt(true);
+                }
+                return false;
             case 15:
-            case 17:
             case NEAR_EXIT_LEFT /* 18 */:
             default:
                 return false;
@@ -1091,6 +1109,8 @@ final class AaTurnsFit implements AaTbt {
         this.hudThirdDistM = 0;
         this.hudFresh = false;
         this.hudRoad = null;
+        broadcastHudTbt(false);
+        broadcastHudLanes("");
         sent();
     }
 
@@ -1762,20 +1782,29 @@ final class AaTurnsFit implements AaTbt {
             if (roadStr == null) {
                 roadStr = "";
             }
-            String sig = live + "|" + dir + "|" + distM + "|" + nextDir + "|" + nextDistM + "|" + thirdDir + "|" + thirdDistM + "|" + roadStr;
+            String destStr = (live && this.destName != null) ? this.destName : "";
+            int ev = live ? this.event : 0;
+            int side = live ? this.turnSide : 0;
+            int rExit = live ? Math.max(0, this.turnNumber) : 0;
+            int rAng = live ? Math.max(0, this.turnAngle) : 0;
+            int code = live ? Math.max(0, this.displayType) : 0;
+            String sig = live + "|" + dir + "|" + distM + "|" + ev + "|" + side + "|" + rExit + "|" + rAng + "|" + code
+                    + "|" + nextDir + "|" + nextDistM + "|" + thirdDir + "|" + thirdDistM + "|" + roadStr + "|" + destStr;
             long nowMs = SystemClock.elapsedRealtime();
             if (sig.equals(this.lastHudTbtSig) && (nowMs - this.lastHudTbtMs) < 1000L) {
                 return;
             }
             this.lastHudTbtSig = sig;
             this.lastHudTbtMs = nowMs;
-            String state = live + "|" + dir + "|" + nextDir + "|" + thirdDir;
+            String state = live + "|" + dir + "|" + ev + "|" + side + "|" + rExit + "|" + rAng + "|" + nextDir + "|" + thirdDir;
             if (!state.equals(this.lastHudTbtState)) {
                 this.lastHudTbtState = state;
                 android.util.Log.i("CasperHUD-AA", "AA TBT live=" + live + " dir=" + dir + " dist=" + distM
+                        + " ev=" + ev + " side=" + side + " rExit=" + rExit + " rAng=" + rAng + " code=" + code
                         + " next=" + nextDir + "/" + nextDistM + " third=" + thirdDir + "/" + thirdDistM + " road=" + roadStr);
                 if (this.log != null) {
                     this.log.line("HUD AA TBT: live=" + live + " dir=" + dir + " dist=" + distM
+                            + " ev=" + ev + " side=" + side + " rExit=" + rExit + " rAng=" + rAng
                             + " next=" + nextDir + "/" + nextDistM + " third=" + thirdDir + "/" + thirdDistM);
                 }
             }
@@ -1785,11 +1814,28 @@ final class AaTurnsFit implements AaTbt {
             intent.putExtra("live", live);
             intent.putExtra("dir", dir);
             intent.putExtra("dist_m", distM);
+            intent.putExtra("ev", ev);
+            intent.putExtra("side", side);
+            intent.putExtra("r_exit", rExit);
+            intent.putExtra("r_ang", rAng);
+            intent.putExtra("code", code);
             intent.putExtra("next_dir", nextDir);
             intent.putExtra("next_dist_m", nextDistM);
             intent.putExtra("third_dir", thirdDir);
             intent.putExtra("third_dist_m", thirdDistM);
             intent.putExtra("road", roadStr);
+            intent.putExtra("dest_name", destStr);
+            intent.putExtra("dest_arrived", live && (this.destArrived || (ev == DESTINATION && StockTbt.arriving(distM))));
+            intent.putExtra("trip_m", (live && this.tripMeters >= 0) ? this.tripMeters : 0);
+            if (live && this.tripSeconds >= 0 && this.tripSeconds <= 604800) {
+                Calendar etaCal = Calendar.getInstance();
+                etaCal.add(Calendar.SECOND, this.tripSeconds);
+                int eh = etaCal.get(Calendar.HOUR_OF_DAY);
+                int em = etaCal.get(Calendar.MINUTE);
+                intent.putExtra("eta_text", String.format(java.util.Locale.US, "%02d:%02d", eh, em));
+            } else {
+                intent.putExtra("eta_text", "");
+            }
             this.context.sendBroadcast(intent);
         } catch (Throwable unused) {
         }
@@ -1830,7 +1876,11 @@ final class AaTurnsFit implements AaTbt {
         sent();
         this.laneFrameShown = false;
         this.laneKey = "";
-        broadcastHudLanes("");
+        // Do NOT clear S9 HUD lanes on minor same-intersection "turn" refinements (e.g. angle/name change);
+        // only clear when maneuver is actually passed, rerouting, or stopped/ended.
+        if (!"turn".equals(str)) {
+            broadcastHudLanes("");
+        }
         AaTurns.Sink sink = this.diag;
         if (sink != null) {
             try {

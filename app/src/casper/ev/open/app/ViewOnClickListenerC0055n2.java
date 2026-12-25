@@ -15,6 +15,6 @@ class ViewOnClickListenerC0055n2 implements View.OnClickListener {
 
     @Override // android.view.View.OnClickListener
     public void onClick(View view) {
-        this.f150a.Z1(7);
+        this.f150a.Z1(8);
     }
 }

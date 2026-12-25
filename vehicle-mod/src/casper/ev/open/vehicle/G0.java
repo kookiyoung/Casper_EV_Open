@@ -238,6 +238,12 @@ final class G0 {
     }
 
     static void g() {
+        if (C0018j.e()) {
+            if (Entry.t != null) {
+                Entry.t.log("vehicle: AA reconnected, reverse camera active - screen kept");
+            }
+            return;
+        }
         Parcel obtain = Parcel.obtain();
         Parcel obtain2 = Parcel.obtain();
         try {
@@ -253,12 +259,10 @@ final class G0 {
             h.startActivity(intent);
             Entry.t.log("vehicle: AA reconnected with the new setting, AA screen shown");
         } catch (Throwable th) {
-            try {
-                Entry.t.error("vehicle: AA screen", th);
-            } finally {
-                obtain.recycle();
-                obtain2.recycle();
-            }
+            Entry.t.error("vehicle: AA screen", th);
+        } finally {
+            obtain.recycle();
+            obtain2.recycle();
         }
     }
 

@@ -42,11 +42,31 @@ public class HudTestActivity extends Activity {
     private Button hzBtn;
     private Button idMatchBtn;
     private Button aaReconnectBtn;
+    private Button hudMirrorHBtn;
+    private Button hudMirrorVBtn;
+    private Button hudDayNightBtn;
+    private Button hudNightBrightBtn;
+    private Button hudTunnelBtn;
+    private Button hudHbmBtn;
+    private Button hudCamViewBtn;
+    private Button hudFilmModeBtn;
+    private Button hudTtcBtn;
+    private Button hudSyncNowBtn;
     private Button scenarioBtn;
     private boolean cfgEnabled = true;
     private boolean cfgIdMatch = true;
     private boolean cfgAaReconnect = true;
     private int cfgHz = HudSender.DEFAULT_HZ;
+    private int cfgRemoteVer = 0;
+    private boolean cfgHudMirrorH = true;
+    private boolean cfgHudMirrorV = false;
+    private int cfgHudDayNight = 0;
+    private int cfgHudNightBrightPct = 70;
+    private boolean cfgHudTunnelFast = true;
+    private boolean cfgHudDayHbm = false;
+    private boolean cfgHudCamView = false;
+    private boolean cfgHudFilmMode = false;
+    private int cfgHudTbtTtcSec = 30;
     private byte[] cachedSimArt;
 
     private final Runnable refreshTask = new Runnable() {
@@ -94,6 +114,14 @@ public class HudTestActivity extends Activity {
         cfgIdMatch = snap.idMatchRequired;
         cfgAaReconnect = snap.aaAutoReconnect;
         cfgHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, snap.hz));
+        cfgRemoteVer = snap.hudRemoteCfgVer;
+        cfgHudMirrorH = snap.hudMirrorH;
+        cfgHudMirrorV = snap.hudMirrorV;
+        cfgHudDayNight = snap.hudDayNight;
+        cfgHudNightBrightPct = HudSender.snapNightBrightPct(snap.hudNightBrightPct);
+        cfgHudTunnelFast = snap.hudTunnelFast;
+        cfgHudDayHbm = snap.hudDayHbm;
+        cfgHudCamView = snap.hudCamView;
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -240,6 +268,126 @@ public class HudTestActivity extends Activity {
             }
         });
         confBox.addView(camLabBtn, marginTopHeight(8, dp(42)));
+
+        TextView remoteHdr = makeSectionTitle("S9 HUD 원격 옵션 제어 (Gen5W → S9 실시간 반영)");
+        confBox.addView(remoteHdr, marginTop(10));
+
+        LinearLayout remoteRow1 = new LinearLayout(this);
+        remoteRow1.setOrientation(LinearLayout.HORIZONTAL);
+        hudMirrorHBtn = makeBtn("", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudMirrorH = !cfgHudMirrorH;
+                saveRemoteHudOpts("좌우 반전=" + (cfgHudMirrorH ? "ON" : "OFF"));
+            }
+        });
+        hudMirrorVBtn = makeBtn("", 0xFF475569, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudMirrorV = !cfgHudMirrorV;
+                saveRemoteHudOpts("상하 반전=" + (cfgHudMirrorV ? "ON" : "OFF"));
+            }
+        });
+        remoteRow1.addView(hudMirrorHBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
+        LinearLayout.LayoutParams rr1b = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        rr1b.leftMargin = dp(8);
+        remoteRow1.addView(hudMirrorVBtn, rr1b);
+        confBox.addView(remoteRow1, marginTop(6));
+
+        LinearLayout remoteRow2 = new LinearLayout(this);
+        remoteRow2.setOrientation(LinearLayout.HORIZONTAL);
+        hudDayNightBtn = makeBtn("", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudDayNight = (cfgHudDayNight + 1) % 3;
+                String lbl = cfgHudDayNight == 1 ? "주간" : (cfgHudDayNight == 2 ? "야간" : "자동");
+                saveRemoteHudOpts("주·야간=" + lbl);
+            }
+        });
+        hudNightBrightBtn = makeBtn("", 0xFF1E3A5F, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (cfgHudNightBrightPct < 60) {
+                    cfgHudNightBrightPct = 70;
+                } else if (cfgHudNightBrightPct < 78) {
+                    cfgHudNightBrightPct = 85;
+                } else {
+                    cfgHudNightBrightPct = 50;
+                }
+                saveRemoteHudOpts("야간 오렌지=" + cfgHudNightBrightPct + "% (백라이트 100%)");
+            }
+        });
+        remoteRow2.addView(hudDayNightBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
+        LinearLayout.LayoutParams rr2b = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        rr2b.leftMargin = dp(8);
+        remoteRow2.addView(hudNightBrightBtn, rr2b);
+        confBox.addView(remoteRow2, marginTop(6));
+
+        LinearLayout remoteRow3 = new LinearLayout(this);
+        remoteRow3.setOrientation(LinearLayout.HORIZONTAL);
+        hudTunnelBtn = makeBtn("", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudTunnelFast = !cfgHudTunnelFast;
+                saveRemoteHudOpts("터널 야간=" + (cfgHudTunnelFast ? "2.5s" : "5s"));
+            }
+        });
+        hudHbmBtn = makeBtn("", 0xFF475569, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudDayHbm = !cfgHudDayHbm;
+                saveRemoteHudOpts("주간 HBM=" + (cfgHudDayHbm ? "ON" : "OFF"));
+            }
+        });
+        remoteRow3.addView(hudTunnelBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
+        LinearLayout.LayoutParams rr3b = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        rr3b.leftMargin = dp(8);
+        remoteRow3.addView(hudHbmBtn, rr3b);
+        confBox.addView(remoteRow3, marginTop(6));
+
+        LinearLayout remoteRow4 = new LinearLayout(this);
+        remoteRow4.setOrientation(LinearLayout.HORIZONTAL);
+        hudCamViewBtn = makeBtn("", 0xFF475569, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudCamView = !cfgHudCamView;
+                saveRemoteHudOpts("S9 CAM 모드=" + (cfgHudCamView ? "ON" : "OFF"));
+            }
+        });
+        hudSyncNowBtn = makeBtn("", 0xFF065F46, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveRemoteHudOpts("전체 옵션 재동기화");
+            }
+        });
+        remoteRow4.addView(hudCamViewBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
+        LinearLayout.LayoutParams rr4b = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        rr4b.leftMargin = dp(8);
+        remoteRow4.addView(hudSyncNowBtn, rr4b);
+        confBox.addView(remoteRow4, marginTop(6));
+
+        LinearLayout remoteRow5 = new LinearLayout(this);
+        remoteRow5.setOrientation(LinearLayout.HORIZONTAL);
+        hudTtcBtn = makeBtn("", 0xFF0E7490, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudTbtTtcSec = cfgHudTbtTtcSec >= 45 ? 30 : 60;
+                saveRemoteHudOpts("TBT 임박 강조=" + (cfgHudTbtTtcSec >= 45 ? "1분" : "30초"));
+            }
+        });
+        hudFilmModeBtn = makeBtn("", 0xFF475569, Color.WHITE, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cfgHudFilmMode = !cfgHudFilmMode;
+                saveRemoteHudOpts("필름부착 격자=" + (cfgHudFilmMode ? "ON (최외곽 백색+격자)" : "OFF"));
+            }
+        });
+        remoteRow5.addView(hudTtcBtn, new LinearLayout.LayoutParams(0, dp(38), 1.0f));
+        LinearLayout.LayoutParams rr5b = new LinearLayout.LayoutParams(0, dp(38), 1.0f);
+        rr5b.leftMargin = dp(8);
+        remoteRow5.addView(hudFilmModeBtn, rr5b);
+        confBox.addView(remoteRow5, marginTop(6));
+        updateToggleLabels();
 
         TextView calHdr = makeSectionTitle("속도 자동 보정 (차량 tx=33 × GPS 자동 학습 · 터널/튐 차단)");
         confBox.addView(calHdr, marginTop(10));
@@ -428,6 +576,16 @@ public class HudTestActivity extends Activity {
         cfgHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, snap.hz));
         cfgIdMatch = snap.idMatchRequired;
         cfgAaReconnect = snap.aaAutoReconnect;
+        cfgRemoteVer = snap.hudRemoteCfgVer;
+        cfgHudMirrorH = snap.hudMirrorH;
+        cfgHudMirrorV = snap.hudMirrorV;
+        cfgHudDayNight = snap.hudDayNight;
+        cfgHudNightBrightPct = HudSender.snapNightBrightPct(snap.hudNightBrightPct);
+        cfgHudTunnelFast = snap.hudTunnelFast;
+        cfgHudDayHbm = snap.hudDayHbm;
+        cfgHudCamView = snap.hudCamView;
+        cfgHudFilmMode = snap.hudFilmMode;
+        cfgHudTbtTtcSec = HudSender.snapTbtTtcSec(snap.hudTbtTtcSec);
         updateToggleLabels();
         if (cfgEnabled) {
             HudBridgeService.start(this);
@@ -458,6 +616,68 @@ public class HudTestActivity extends Activity {
             aaReconnectBtn.setText(cfgAaReconnect ? "무선 AA 재연결: ON" : "무선 AA 재연결: OFF");
             aaReconnectBtn.setBackgroundDrawable(btnBg(cfgAaReconnect ? 0xFF0E7490 : 0xFF475569, 0x44FFFFFF, 8));
         }
+        if (hudMirrorHBtn != null) {
+            hudMirrorHBtn.setText(cfgHudMirrorH ? "좌우 반전: ON" : "좌우 반전: OFF");
+            hudMirrorHBtn.setBackgroundDrawable(btnBg(cfgHudMirrorH ? 0xFF0E7490 : 0xFF475569, 0x44FFFFFF, 8));
+        }
+        if (hudMirrorVBtn != null) {
+            hudMirrorVBtn.setText(cfgHudMirrorV ? "상하 반전: ON" : "상하 반전: OFF");
+            hudMirrorVBtn.setBackgroundDrawable(btnBg(cfgHudMirrorV ? 0xFF0E7490 : 0xFF475569, 0x44FFFFFF, 8));
+        }
+        if (hudDayNightBtn != null) {
+            String dnLabel = cfgHudDayNight == 1 ? "주간" : (cfgHudDayNight == 2 ? "야간" : "자동");
+            hudDayNightBtn.setText("주·야간: " + dnLabel);
+            hudDayNightBtn.setBackgroundDrawable(btnBg(cfgHudDayNight == 0 ? 0xFF1E3A5F : 0xFF0E7490, 0x44FFFFFF, 8));
+        }
+        if (hudNightBrightBtn != null) {
+            hudNightBrightBtn.setText("야간 오렌지: " + cfgHudNightBrightPct + "%");
+            hudNightBrightBtn.setBackgroundDrawable(btnBg(0xFF9A3412, 0x44FFFFFF, 8));
+        }
+        if (hudTtcBtn != null) {
+            hudTtcBtn.setText(cfgHudTbtTtcSec >= 45 ? "임박 강조: 1분" : "임박 강조: 30초");
+            hudTtcBtn.setBackgroundDrawable(btnBg(cfgHudTbtTtcSec >= 45 ? 0xFFB45309 : 0xFF0E7490, 0x44FFFFFF, 8));
+        }
+        if (hudTunnelBtn != null) {
+            hudTunnelBtn.setText(cfgHudTunnelFast ? "터널 야간: 2.5s" : "터널 야간: 5s");
+            hudTunnelBtn.setBackgroundDrawable(btnBg(cfgHudTunnelFast ? 0xFF0E7490 : 0xFF475569, 0x44FFFFFF, 8));
+        }
+        if (hudHbmBtn != null) {
+            hudHbmBtn.setText(cfgHudDayHbm ? "주간 HBM: ON" : "주간 HBM: OFF");
+            hudHbmBtn.setBackgroundDrawable(btnBg(cfgHudDayHbm ? 0xFF065F46 : 0xFF475569, 0x44FFFFFF, 8));
+        }
+        if (hudCamViewBtn != null) {
+            hudCamViewBtn.setText(cfgHudCamView ? "S9 CAM 모드: ON" : "S9 CAM 모드: OFF");
+            hudCamViewBtn.setBackgroundDrawable(btnBg(cfgHudCamView ? 0xFF065F46 : 0xFF475569, 0x44FFFFFF, 8));
+        }
+        if (hudFilmModeBtn != null) {
+            hudFilmModeBtn.setText(cfgHudFilmMode ? "필름 격자: ON" : "필름 격자: OFF");
+            hudFilmModeBtn.setBackgroundDrawable(btnBg(cfgHudFilmMode ? 0xFFB45309 : 0xFF334155, 0x44FFFFFF, 8));
+        }
+        if (hudSyncNowBtn != null) {
+            hudSyncNowBtn.setText(cfgRemoteVer > 0 ? ("S9 즉시 동기화 (v" + cfgRemoteVer + ")") : "S9 즉시 동기화");
+            hudSyncNowBtn.setBackgroundDrawable(btnBg(0xFF065F46, 0x44FFFFFF, 8));
+        }
+    }
+
+    private void saveRemoteHudOpts(String changedLabel) {
+        boolean ok = HudBridgeService.saveRemoteHudOptions(this, cfgHudMirrorH, cfgHudMirrorV,
+                cfgHudDayNight, cfgHudNightBrightPct, cfgHudTunnelFast, cfgHudDayHbm, cfgHudCamView,
+                cfgHudFilmMode, cfgHudTbtTtcSec);
+        HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(this);
+        cfgRemoteVer = snap.hudRemoteCfgVer;
+        updateToggleLabels();
+        if (ok) {
+            if (!snap.enabled) {
+                setStatus("S9 옵션 저장됨 (v" + cfgRemoteVer + " · " + changedLabel + ") — HUD 모드 ON 시 반영");
+            } else if (!snap.usbConnected) {
+                setStatus("S9 옵션 저장됨 (v" + cfgRemoteVer + " · " + changedLabel + ") — S9 연결 시 자동 반영");
+            } else {
+                setStatus("S9 원격 옵션 전송됨 (v" + cfgRemoteVer + " · " + changedLabel + ")");
+            }
+        } else {
+            setStatus("S9 원격 옵션 저장 실패 (" + changedLabel + ")");
+        }
+        updateLiveView();
     }
 
     private void saveConf() {

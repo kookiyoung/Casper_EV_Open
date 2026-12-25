@@ -479,7 +479,11 @@ public class OverlayDockService extends Service {
     }
 
     private void launchAndroidAuto() {
-        int mode = "1".equals(VehicleActivity.j2("sys.evl.cp")) ? 115 : 116;
+        boolean cpOn = "1".equals(VehicleActivity.j2("sys.evl.cp"));
+        if (!cpOn) {
+            AaReconnectHelper.ensureWirelessAaConnected(this, "dock_aa_return");
+        }
+        int mode = cpOn ? 115 : 116;
         String res = VehicleActivity.W(3, 0, mode, 0);
         if ("ok".equals(res)) {
             return;

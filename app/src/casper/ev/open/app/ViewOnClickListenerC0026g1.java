@@ -19,9 +19,9 @@ class ViewOnClickListenerC0026g1 implements View.OnClickListener {
     public void onClick(View view) {
         this.b.j3.setVisibility(8);
         int i = this.f122a;
-        if (i == 9) {
-            this.b.A2[9].performClick();
-        } else {
+        if (i == 11) {
+            this.b.A2[11].performClick();
+        } else if (i >= 0 && i <= 10) {
             this.b.Z1(i);
         }
     }

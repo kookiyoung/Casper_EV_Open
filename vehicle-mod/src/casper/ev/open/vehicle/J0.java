@@ -41,6 +41,7 @@ final class J0 {
     static volatile long hudCamMs = 0L;
     static volatile String hudLanesJson = "";
     static volatile long hudLanesMs = 0L;
+    static volatile int hudLanesDistM = -1;
 
     private J0() {
     }
@@ -402,13 +403,17 @@ final class J0 {
             hudThirdDistM = 0;
             hudLanesJson = "";
             hudLanesMs = 0L;
+            hudLanesDistM = -1;
         } else if (methodName.startsWith("updateLaneInfo")) {
             captureLaneInfo(args);
         } else if (methodName.startsWith("updateTPTurnList")) {
             captureTurnList(args);
         } else if (methodName.startsWith("updateTBTSubInfo2C")) {
             captureSubInfo2C(args);
-        } else if (methodName.startsWith("updateNavigation") || methodName.startsWith("updateTP")) {
+        } else if (methodName.equals("updateTBTInfo")
+                || methodName.startsWith("updateTBTInfo")
+                || methodName.equals("updateNavigationInfo")
+                || methodName.equals("updateNavigation")) {
             captureNavTbt(methodName, args);
         }
     }
@@ -452,11 +457,35 @@ final class J0 {
         if (frame == null) {
             return;
         }
+        int laneDistM = -1;
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
+            if (arg == null || arg instanceof byte[]) {
+                continue;
+            }
+            if (arg instanceof Number) {
+                int v = (int) Math.round(((Number) arg).doubleValue());
+                if (v > 8 && v <= 5000) {
+                    laneDistM = v;
+                    break;
+                }
+            } else if (!(arg instanceof String) && !(arg instanceof Boolean)) {
+                Object dObj = readNamedField(arg, new String[]{"lanedist", "distance", "dist", "remain"});
+                if (dObj instanceof Number) {
+                    int dv = (int) Math.round(((Number) dObj).doubleValue());
+                    if (dv >= 1 && dv <= 5000) {
+                        laneDistM = dv;
+                        break;
+                    }
+                }
+            }
+        }
         String json = decodeClusterLaneFrame(frame);
         long now = SystemClock.elapsedRealtime();
         boolean changed = !json.equals(hudLanesJson);
         hudLanesJson = json;
         hudLanesMs = json.length() > 0 ? now : 0L;
+        hudLanesDistM = json.length() > 0 ? laneDistM : -1;
         if (changed && json.length() > 0) {
             try {
                 Log.i("CasperHUD-Stock", "Stock lane guidance: " + json);
@@ -495,41 +524,53 @@ final class J0 {
         }
         int displayType = -1;
         double distVal = -1.0;
-        int unitVal = 0;
+        int unitVal = -1;
+        boolean validatedSig = false;
         if (args[0] instanceof Number) {
-            displayType = ((Number) args[0]).intValue();
-            if (args.length >= 4 && args[3] instanceof Number) {
+            // Require full Hyundai cluster TBT primitive signature (displayType, ..., dist, ..., unit)
+            // to prevent non-TBT updateNavigation* calls (e.g., speed limit 40/50/60) from hitting 32..63 -> ROUNDABOUT.
+            if (args.length >= 7 && args[3] instanceof Number && args[6] instanceof Number) {
+                displayType = ((Number) args[0]).intValue();
                 distVal = ((Number) args[3]).doubleValue();
-            } else if (args.length >= 2 && args[1] instanceof Number) {
-                distVal = ((Number) args[1]).doubleValue();
-            }
-            if (args.length >= 7 && args[6] instanceof Number) {
                 unitVal = ((Number) args[6]).intValue();
-            } else if (args.length >= 3 && args[2] instanceof Number) {
-                unitVal = ((Number) args[2]).intValue();
+                if (unitVal == 0 || unitVal == 1 || unitVal == 2 || unitVal == 3 || unitVal == 4 || unitVal == 15) {
+                    validatedSig = true;
+                }
             }
         } else {
             Object obj = args[0];
             if (obj != null && !(obj instanceof String) && !(obj instanceof Boolean) && !(obj instanceof byte[])) {
-                Object tObj = readNamedField(obj, new String[]{"displaytype", "tbttype", "type"});
-                if (tObj instanceof Number) {
-                    displayType = ((Number) tObj).intValue();
-                }
-                Object dObj = readNamedField(obj, new String[]{"distance", "dist"});
-                if (dObj instanceof Number) {
-                    distVal = ((Number) dObj).doubleValue();
-                }
+                Object tObj = readNamedField(obj, new String[]{"displaytype", "tbttype"});
+                Object dObj = readNamedField(obj, new String[]{"tbtdistance", "distance", "dist"});
                 Object uObj = readNamedField(obj, new String[]{"distunit", "unit"});
-                if (uObj instanceof Number) {
-                    unitVal = ((Number) uObj).intValue();
+                if (tObj instanceof Number && dObj instanceof Number) {
+                    displayType = ((Number) tObj).intValue();
+                    distVal = ((Number) dObj).doubleValue();
+                    unitVal = (uObj instanceof Number) ? ((Number) uObj).intValue() : 0;
+                    validatedSig = true;
                 }
             }
         }
-        if (displayType < 0) {
+        if (!validatedSig || displayType < 0) {
+            return;
+        }
+        // Cluster clear / inactive guidance signals (unit=15 or negative distance)
+        if (unitVal == 15 || distVal < 0.0 || displayType == 8) {
+            hudTbtDir = "NONE";
+            hudTbtDistM = 0;
+            hudTbtMs = 0L;
+            hudNextDir = "NONE";
+            hudNextDistM = 0;
+            hudThirdDir = "NONE";
+            hudThirdDistM = 0;
             return;
         }
         String mapped = mapClusterDisplayType(displayType);
         if (mapped == null) {
+            return;
+        }
+        // Guard against stray roundabout displayType in Free Drive when dist == 0
+        if ("ROUNDABOUT".equals(mapped) && distVal <= 0.0) {
             return;
         }
         long now = SystemClock.elapsedRealtime();
@@ -544,9 +585,7 @@ final class J0 {
             return;
         }
         hudTbtDir = mapped;
-        if (distVal >= 0.0) {
-            hudTbtDistM = convertDistToMeters(distVal, unitVal);
-        }
+        hudTbtDistM = convertDistToMeters(distVal, unitVal);
         hudTbtMs = now;
     }
 
@@ -617,10 +656,15 @@ final class J0 {
             byte[] b = (byte[]) args[0];
             if (b.length >= 2 && b[0] == (byte) 0xF2) {
                 int cnt = b[1] & 0xFF;
-                if (cnt <= 1) {
+                if (cnt == 0) {
+                    hudNextDir = "NONE";
+                    hudNextDistM = 0;
+                    hudThirdDir = "NONE";
+                    hudThirdDistM = 0;
+                } else if (cnt == 1) {
                     hudNextDir = "NONE";
                     hudThirdDir = "NONE";
-                } else {
+                } else if (!"NONE".equals(hudTbtDir)) {
                     String n = (b.length >= 4) ? mapClusterDisplayType(b[3] & 0xFF) : null;
                     hudNextDir = n != null ? n : "NONE";
                     if (cnt >= 3 && b.length >= 5) {
@@ -735,5 +779,6 @@ final class J0 {
         sb.append("camAgeMs=").append(camMs > 0L ? Math.max(0L, now - camMs) : -1L).append('\n');
         sb.append("lanesJson=").append(lanes != null ? lanes : "").append('\n');
         sb.append("lanesAgeMs=").append(laneMs > 0L ? Math.max(0L, now - laneMs) : -1L).append('\n');
+        sb.append("lanesDistM=").append(hudLanesDistM).append('\n');
     }
 }

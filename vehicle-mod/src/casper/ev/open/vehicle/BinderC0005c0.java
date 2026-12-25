@@ -14,7 +14,7 @@ final class BinderC0005c0 extends Binder {
     protected boolean onTransact(int i, Parcel parcel, Parcel parcel2, int i2) {
         long clearCallingIdentity;
         String sb;
-        if (i != 1 && i != 2 && i != 3 && i != 4 && i != 5 && i != 6 && i != 7 && i != 8 && i != 9 && i != 10 && i != 11 && i != 12 && i != 13) {
+        if (i != 1 && i != 2 && i != 3 && i != 4 && i != 5 && i != 6 && i != 7 && i != 8 && i != 9 && i != 10 && i != 11 && i != 12 && i != 13 && i != 14) {
             try {
                 return super.onTransact(i, parcel, parcel2, i2);
             } catch (Throwable unused) {
@@ -60,6 +60,23 @@ final class BinderC0005c0 extends Binder {
                 }
                 return true;
             } catch (Throwable unusedAmb) {
+                parcel2.writeString("err");
+                return true;
+            }
+        }
+        if (i == 14) {
+            try {
+                String query = parcel.readString();
+                boolean toast = parcel.readInt() != 0;
+                clearCallingIdentity = Binder.clearCallingIdentity();
+                try {
+                    String label = VoiceClimate.handleVoiceText(Entry.u, query, toast);
+                    parcel2.writeString(label != null ? ("ok:" + label) : "unmatched");
+                } finally {
+                    Binder.restoreCallingIdentity(clearCallingIdentity);
+                }
+                return true;
+            } catch (Throwable unusedVc) {
                 parcel2.writeString("err");
                 return true;
             }

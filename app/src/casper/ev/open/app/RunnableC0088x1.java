@@ -39,11 +39,12 @@ class RunnableC0088x1 implements Runnable {
         VehicleActivity vehicleActivity8 = this.d;
         vehicleActivity8.o6 = vehicleActivity8.r();
         VehicleActivity vehicleActivity9 = this.d;
+        vehicleActivity9.eqPage = vehicleActivity9.oEqTab();
         vehicleActivity9.oInspect();
         vehicleActivity9.logPage = vehicleActivity9.oDrivingLog();
-        View[] viewArr = {vehicleActivity9.e, vehicleActivity9.v4, vehicleActivity9.d4, vehicleActivity9.J2, vehicleActivity9.o6, vehicleActivity9.d2, vehicleActivity9.c2, vehicleActivity9.f, vehicleActivity9.logPage};
+        View[] viewArr = {vehicleActivity9.e, vehicleActivity9.v4, vehicleActivity9.d4, vehicleActivity9.J2, vehicleActivity9.eqPage, vehicleActivity9.o6, vehicleActivity9.d2, vehicleActivity9.c2, vehicleActivity9.f, vehicleActivity9.logPage};
         vehicleActivity9.W1();
-        for (int i = 0; i < 9; i++) {
+        for (int i = 0; i < 10; i++) {
             View view = viewArr[i];
             view.setVisibility(8);
             this.f189a.addView(view, new LinearLayout.LayoutParams(this.b));

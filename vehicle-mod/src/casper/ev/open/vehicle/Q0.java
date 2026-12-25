@@ -33,7 +33,8 @@ class Q0 extends MethodHook {
             if (!"0".equals(C0022l.b("persist.sys.evl.vrcs")) && (obj = param.args[0]) != null) {
                 int cmdId = ((Integer) this.a.invoke(obj, (Object[]) null)).intValue();
                 String disp = (String) this.b.invoke(obj, (Object[]) null);
-                String rec = R0.b((String) this.c.invoke(obj, (Object[]) null));
+                String rawRec = (String) this.c.invoke(obj, (Object[]) null);
+                String rec = R0.b(rawRec);
                 boolean matched = false;
                 if (cmdId == 221000) {
                     if ((disp != null && disp.trim().equalsIgnoreCase("CBS")) || R0.e.contains(rec)) {
@@ -41,6 +42,24 @@ class Q0 extends MethodHook {
                     }
                 }
                 if (!matched && !R0.d.contains(rec)) {
+                    VoiceClimate.Cmd vc = VoiceClimate.match(rawRec != null && rawRec.length() > 0 ? rawRec : disp);
+                    if (vc == null && disp != null && disp.length() > 0) {
+                        vc = VoiceClimate.match(disp);
+                    }
+                    if (vc == null) {
+                        return;
+                    }
+                    param.setResult((Object) null);
+                    long nowVc = SystemClock.elapsedRealtime();
+                    if (nowVc - VoiceClimate.lastClimateAt < 1200L) {
+                        return;
+                    }
+                    VoiceClimate.lastClimateAt = nowVc;
+                    VoiceClimate.execute(this.d.getApplicationContext(), vc, true);
+                    ModContext vcLog = Entry.t;
+                    if (vcLog != null) {
+                        vcLog.log("vehicle: voice climate \"" + vc.label + "\" (heard: " + rawRec + ")");
+                    }
                     return;
                 }
                 param.setResult((Object) null);

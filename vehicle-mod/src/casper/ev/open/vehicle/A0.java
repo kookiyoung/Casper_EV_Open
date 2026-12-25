@@ -8,14 +8,19 @@ class A0 extends MethodHook {
     }
 
     protected void afterHookedMethod(MethodHook.Param param) {
-        Object[] objArr;
-        if (!G0.e || (objArr = param.args) == null) {
+        Object[] objArr = param.args;
+        if (objArr == null) {
             return;
         }
         for (Object obj : objArr) {
             if ((obj instanceof Integer) && ((Integer) obj).intValue() == 3) {
-                G0.e = false;
-                G0.g();
+                if (G0.e) {
+                    G0.e = false;
+                    G0.g();
+                } else {
+                    C0018j.f(G0.h, 116, "com.google.android.projection.sink", "com.google.android.projection.sink.ui.MainActivity", "Android Auto");
+                }
+                break;
             }
         }
     }

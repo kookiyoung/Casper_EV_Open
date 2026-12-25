@@ -185,6 +185,7 @@ local ev f t0
 t0=$(up_s)
 $BB inotifyd - "$AF:nwy" 2>/dev/null | while read -r ev _ f; do
 case "$f" in
+hud.conf|eq.conf|*.tmp) ;;
 *.conf) sleep 1; settings_pass ;;
 *.req|app.open) watch_kick ;;
 esac

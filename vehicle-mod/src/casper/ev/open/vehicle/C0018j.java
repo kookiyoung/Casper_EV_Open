@@ -19,6 +19,7 @@ final class C0018j {
     static final long a = 300000;
     static final String b = "/data/data/casper.ev.open.app/files/focus.conf";
     static boolean c;
+    static volatile long lastAaOpenAt = 0L;
 
     private C0018j() {
     }
@@ -100,8 +101,14 @@ final class C0018j {
             str4 = null;
         }
         boolean equals = "com.android.btsettings".equals(str4);
-        if (equals || (!c && SystemClock.elapsedRealtime() <= a)) {
+        boolean isAa = (i == 116);
+        long now = SystemClock.elapsedRealtime();
+        boolean aaAllowed = isAa && (now - lastAaOpenAt >= 3000L);
+        if (equals || aaAllowed || (!c && now <= a)) {
             c = true;
+            if (isAa) {
+                lastAaOpenAt = now;
+            }
             new Handler(Looper.getMainLooper()).postDelayed(new RunnableC0016i(context, str, equals, str3, i, str2), 300L);
         }
     }

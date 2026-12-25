@@ -228,6 +228,10 @@ final class AaTurns implements AaTbt {
             case ROUNDABOUT_EXIT:
             case ROUNDABOUT_ENTER_AND_EXIT:
                 return "ROUNDABOUT";
+            case FERRY_BOAT:
+                return "FERRY_BOAT";
+            case FERRY_TRAIN:
+                return "FERRY_TRAIN";
             case DESTINATION:
                 return "DEST";
             default:
@@ -337,7 +341,13 @@ final class AaTurns implements AaTbt {
             String thirdDir = (live && this.hudThirdDir != null && this.hudThirdDir.length() > 0) ? this.hudThirdDir : "NONE";
             int thirdDistM = (live && !"NONE".equals(thirdDir)) ? Math.max(0, this.hudThirdDistM) : 0;
             String roadStr = (live && this.road != null) ? this.road : "";
-            String sig = live + "|" + dir + "|" + distM + "|" + nextDir + "|" + nextDistM + "|" + thirdDir + "|" + thirdDistM;
+            int ev = live ? this.event : 0;
+            int side = live ? this.turnSide : 0;
+            int rExit = live ? Math.max(0, this.turnNumber) : 0;
+            int rAng = live ? Math.max(0, this.turnAngle) : 0;
+            int code = live ? Math.max(0, this.displayType) : 0;
+            String sig = live + "|" + dir + "|" + distM + "|" + ev + "|" + side + "|" + rExit + "|" + rAng + "|" + code
+                    + "|" + nextDir + "|" + nextDistM + "|" + thirdDir + "|" + thirdDistM + "|" + roadStr;
             long nowMs = SystemClock.elapsedRealtime();
             if (sig.equals(this.lastHudTbtSig) && (nowMs - this.lastHudTbtMs) < 1000L) {
                 return;
@@ -350,6 +360,11 @@ final class AaTurns implements AaTbt {
             intent.putExtra("live", live);
             intent.putExtra("dir", dir);
             intent.putExtra("dist_m", distM);
+            intent.putExtra("ev", ev);
+            intent.putExtra("side", side);
+            intent.putExtra("r_exit", rExit);
+            intent.putExtra("r_ang", rAng);
+            intent.putExtra("code", code);
             intent.putExtra("next_dir", nextDir);
             intent.putExtra("next_dist_m", nextDistM);
             intent.putExtra("third_dir", thirdDir);
@@ -531,8 +546,11 @@ final class AaTurns implements AaTbt {
             case ROUNDABOUT_ENTER /* 11 */:
                 broadcastHudTbt(this.navLive && !this.focusNative);
                 return;
-            case 15:
             case FERRY_TRAIN /* 17 */:
+                sendCrossroad(str);
+                broadcastHudTbt(this.navLive && !this.focusNative);
+                return;
+            case 15:
             case 18:
             default:
                 return;

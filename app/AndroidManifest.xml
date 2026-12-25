@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="194"
-    android:versionName="1.223"
+    android:versionCode="200"
+    android:versionName="1.229"
     package="casper.ev.open.app">
     <uses-sdk
         android:minSdkVersion="19"
@@ -117,6 +117,13 @@
         <receiver android:name="casper.ev.open.app.NavLongReceiver">
             <intent-filter>
                 <action android:name="com.hkmc.intent.action.NAVI_SHORTCUT_LONG"/>
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="casper.ev.open.app.ClimateVoiceReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="casper.ev.open.app.VOICE_CLIMATE"/>
             </intent-filter>
         </receiver>
     </application>
