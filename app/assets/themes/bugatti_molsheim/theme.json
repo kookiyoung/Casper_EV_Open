@@ -1,0 +1,58 @@
+{
+  "id": "bugatti_molsheim",
+  "name": "Bugatti Molsheim Cobalt",
+  "desc": "블루 틴트 노출 카본·CNC 티타늄, 프렌치 레이싱 블루",
+  "swatch": "#FF2997FF",
+  "layoutMode": "tiles",
+  "iconStyle": 2,
+  "fontRegular": "sans-serif",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Orbitron",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 0.9,
+    "kpiScale": 1.06,
+    "koreanStyle": "sans"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF060D1C",
+      "#FF0C1A36",
+      "#FF03060E"
+    ],
+    "vignetteAlpha": 0.31,
+    "sparkleMode": "particles",
+    "sparkleAccentA": "#FF2997FF",
+    "sparkleAccentB": "#FF5EEAD4"
+  },
+  "card": {
+    "fillTop": "#B40B162C",
+    "fillBottom": "#C6070E1E",
+    "fillActive": "#D6112344",
+    "borderHighlight": "#662997FF",
+    "cornerRadiusDp": 8,
+    "navBarBg": "#D4050B18",
+    "navTabActiveBg": "#382997FF",
+    "navTabBorder": "#662997FF",
+    "divider": "#285EEAD4",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF050B18",
+    "cardBg": "#B40B162C",
+    "textPrimary": "#FFF4F8FF",
+    "textSecondary": "#FFA8BCE0",
+    "textMuted": "#FF6A80A8",
+    "border": "#332997FF",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#992997FF",
+    "chipBgHi": "#3A2997FF",
+    "okGreen": "#FF2DD4BF",
+    "accent": "#FF2997FF",
+    "warnAmber": "#FF5EEAD4",
+    "dangerRed": "#FFFB7185"
+  }
+}

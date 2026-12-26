@@ -1,0 +1,58 @@
+{
+  "id": "ferrari_maranello",
+  "name": "Ferrari Maranello Rosso",
+  "desc": "드라이 카본·피아노 블랙, 로쏘 코르사 & 모데나 옐로우",
+  "swatch": "#FFFF2A3C",
+  "layoutMode": "split",
+  "iconStyle": 3,
+  "fontRegular": "sans-serif",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Chakra Petch",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 1.03,
+    "kpiScale": 1.14,
+    "koreanStyle": "sans"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF12080A",
+      "#FF1E0C10",
+      "#FF070405"
+    ],
+    "vignetteAlpha": 0.33,
+    "sparkleMode": "sheen",
+    "sparkleAccentA": "#FFFF2A3C",
+    "sparkleAccentB": "#FFFFD60A"
+  },
+  "card": {
+    "fillTop": "#BC190D10",
+    "fillBottom": "#CC100709",
+    "fillActive": "#DC291217",
+    "borderHighlight": "#66FF2A3C",
+    "cornerRadiusDp": 6,
+    "navBarBg": "#D80C0607",
+    "navTabActiveBg": "#3EFF2A3C",
+    "navTabBorder": "#66FF2A3C",
+    "divider": "#28FFD60A",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF0C0607",
+    "cardBg": "#BC190D10",
+    "textPrimary": "#FFFAF7F7",
+    "textSecondary": "#FFCCB4B8",
+    "textMuted": "#FF8C7276",
+    "border": "#33FF2A3C",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#99FF2A3C",
+    "chipBgHi": "#3EFF2A3C",
+    "okGreen": "#FF22C55E",
+    "accent": "#FFFF2A3C",
+    "warnAmber": "#FFFFD60A",
+    "dangerRed": "#FFFF2A3C"
+  }
+}

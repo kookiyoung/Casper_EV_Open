@@ -57,7 +57,7 @@ final class H2 extends LinearLayout {
             }
             boolean z2 = i2 == i;
             textViewArr[i2].setTextColor(z2 ? VehicleActivity.f7 : VehicleActivity.g7);
-            this.f33a[i2].setTypeface(Typeface.create(z2 ? M0.u : "sans-serif", 0));
+            this.f33a[i2].setTypeface(z2 ? M0.getBoldTypeface() : M0.getRegularTypeface());
             int i3 = z2 ? (VehicleActivity.m7 & 16777215) | 855638016 : z ? VehicleActivity.s7 : 0;
             TextView textView = this.f33a[i2];
             if (z2 || z) {

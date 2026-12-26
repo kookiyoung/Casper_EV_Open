@@ -314,26 +314,41 @@ final class J0 {
     }
 
     static String mapClusterDisplayType(int displayType) {
-        if (displayType == 3) {
-            return "DEST";
-        }
-        if (displayType == 8) {
+        if (displayType == 0 || displayType == 8) {
             return "NONE";
         }
-        if (displayType >= 32 && displayType <= 63) {
+        if (displayType == 3 || displayType == 113 || displayType == 114) {
+            return "DEST";
+        }
+        if (displayType == 32
+                || (displayType >= 96 && displayType <= 107)
+                || (displayType >= 192 && displayType <= 202)) {
             return "ROUNDABOUT";
         }
         switch (displayType) {
-            case 64:
-            case 65:
-            case 160:
-            case 163:
-                return "STRAIGHT";
+            case 17:
             case 66:
             case 161:
             case 164:
             case 173:
                 return "SLIGHT_RIGHT";
+            case 18:
+            case 71:
+            case 162:
+            case 165:
+            case 174:
+                return "SLIGHT_LEFT";
+            case 31:
+            case 72:
+                return "UTURN_LEFT";
+            case 44:
+            case 46:
+            case 64:
+            case 65:
+            case 160:
+            case 163:
+            case 178:
+                return "STRAIGHT";
             case 67:
                 return "RIGHT";
             case 68:
@@ -342,13 +357,6 @@ final class J0 {
                 return "SHARP_LEFT";
             case 70:
                 return "LEFT";
-            case 71:
-            case 162:
-            case 165:
-            case 174:
-                return "SLIGHT_LEFT";
-            case 72:
-                return "UTURN_LEFT";
             case 73:
                 return "UTURN_RIGHT";
             default:
@@ -554,8 +562,8 @@ final class J0 {
         if (!validatedSig || displayType < 0) {
             return;
         }
-        // Cluster clear / inactive guidance signals (unit=15 or negative distance)
-        if (unitVal == 15 || distVal < 0.0 || displayType == 8) {
+        // Cluster clear / inactive guidance signals (displayType=0/8, unit=15, or negative distance)
+        if (displayType == 0 || displayType == 8 || unitVal == 15 || distVal < 0.0) {
             hudTbtDir = "NONE";
             hudTbtDistM = 0;
             hudTbtMs = 0L;
@@ -567,6 +575,10 @@ final class J0 {
         }
         String mapped = mapClusterDisplayType(displayType);
         if (mapped == null) {
+            return;
+        }
+        // Guard against stray Free Drive noise (e.g. updateNavigation* with dist == 0)
+        if (distVal <= 0.0 && !"DEST".equals(mapped) && methodName != null && methodName.startsWith("updateNavigation")) {
             return;
         }
         // Guard against stray roundabout displayType in Free Drive when dist == 0

@@ -756,10 +756,12 @@ public class VehicleActivity extends Activity {
         rootBox.setPadding(n0(20.0f), n0(14.0f), n0(20.0f), n0(16.0f));
         rootBox.setBackgroundDrawable(J1(e7, i7, 18));
 
+        ExternalThemeManager.reload(this);
+        String[] ids = casper.ev.open.app.M0.f49a;
         LinearLayout head = new LinearLayout(this);
         head.setGravity(16);
         TextView title = m2(18.0f, f7, true);
-        title.setText("콕핏 테마 선택 (6종)");
+        title.setText("콕핏 테마 선택 (" + ids.length + "종)");
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1.0f));
         TextView closeBtn = m2(13.0f, g7, true);
         closeBtn.setText("닫기");
@@ -778,7 +780,6 @@ public class VehicleActivity extends Activity {
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(1);
-        String[] ids = casper.ev.open.app.M0.f49a;
         for (int r = 0; r < ids.length; r += 2) {
             LinearLayout pairRow = new LinearLayout(this);
             pairRow.setOrientation(0);
@@ -829,8 +830,13 @@ public class VehicleActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         dialog.dismiss();
-                        if (!tid.equals(casper.ev.open.app.M0.c)) {
+                        boolean hasExt = (ExternalThemeManager.get(tid) != null)
+                                || ExternalThemeManager.hasSdImageOverride(tid);
+                        if (!tid.equals(casper.ev.open.app.M0.c) || hasExt) {
                             casper.ev.open.app.M0.f(VehicleActivity.this, tid);
+                            if (VehicleActivity.this.bgDrawable != null) {
+                                VehicleActivity.this.bgDrawable.releaseCache();
+                            }
                             if (getIntent() != null) {
                                 getIntent().removeExtra("theme");
                             }
@@ -851,6 +857,13 @@ public class VehicleActivity extends Activity {
         svp.topMargin = n0(6.0f);
         sv.setOverScrollMode(2);
         rootBox.addView(sv, svp);
+
+        TextView extHint = m2(10.5f, h7, false);
+        extHint.setText("외부 테마: /sdcard/CasperThemes/<ID>/theme.json (열 때마다 자동 스캔)");
+        extHint.setGravity(17);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
+        hintLp.topMargin = n0(8.0f);
+        rootBox.addView(extHint, hintLp);
 
         dialog.setContentView(rootBox);
         if (dialog.getWindow() != null) {
@@ -2393,12 +2406,12 @@ public class VehicleActivity extends Activity {
 
     TextView D0(float f, int i) {
         TextView textView = new TextView(this);
-        textView.setTextSize(2, f * w2());
+        textView.setTextSize(2, casper.ev.open.app.M0.scaleFont(f) * w2());
         textView.setTextColor(i);
         textView.setSingleLine(true);
         textView.setEllipsize(TextUtils.TruncateAt.END);
         textView.setIncludeFontPadding(true);
-        textView.setTypeface(Typeface.create(casper.ev.open.app.M0.u, 0));
+        textView.setTypeface(casper.ev.open.app.M0.getBoldTypeface());
         return textView;
     }
 
@@ -2708,7 +2721,7 @@ public class VehicleActivity extends Activity {
         TextView m22 = m2(96.0f, f7, false);
         this.S3 = m22;
         m22.setIncludeFontPadding(false);
-        this.S3.setTypeface(Typeface.create("sans-serif-light", 0));
+        this.S3.setTypeface(casper.ev.open.app.M0.getDisplayTypeface());
         linearLayout3.addView(this.S3);
         TextView m23 = m2(24.0f, g7, true);
         this.T3 = m23;
@@ -5351,9 +5364,9 @@ public class VehicleActivity extends Activity {
 
     void X(TextView textView) {
         textView.setText("제어 가능");
-        textView.setTextSize(2, w2() * 12.0f);
+        textView.setTextSize(2, w2() * casper.ev.open.app.M0.scaleFont(12.0f));
         textView.setTextColor(m7);
-        textView.setTypeface(Typeface.create(casper.ev.open.app.M0.u, 0));
+        textView.setTypeface(casper.ev.open.app.M0.getBoldTypeface());
         int i = m7;
         textView.setBackgroundDrawable(J1((i & 16777215) | 520093696, (i & 16777215) | Integer.MIN_VALUE, 10));
         textView.setPadding(n0(10.0f), n0(3.0f), n0(10.0f), n0(3.0f));
@@ -6895,8 +6908,8 @@ public class VehicleActivity extends Activity {
             }
             if (casper.ev.open.app.M0.isSplitLayout() && id >= 1 && id <= 10) {
                 button.setText(q7[id]);
-                button.setTextSize(2, 15.0f);
-                button.setTypeface(Typeface.create(z ? "sans-serif-medium" : "sans-serif", 0));
+                button.setTextSize(2, casper.ev.open.app.M0.scaleFont(15.0f));
+                button.setTypeface(z ? casper.ev.open.app.M0.getBoldTypeface() : casper.ev.open.app.M0.getRegularTypeface());
                 button.setTextColor(z ? f7 : g7);
                 button.setPadding(0, 0, 0, 0);
                 button.setCompoundDrawables(null, null, null, null);
@@ -6908,8 +6921,8 @@ public class VehicleActivity extends Activity {
             if (casper.ev.open.app.M0.isTilesLayout()) {
                 int i = z ? -1 : -7696231;
                 button.setText(r7[id]);
-                button.setTextSize(2, 12.0f);
-                button.setTypeface(Typeface.create("sans-serif-medium", 0));
+                button.setTextSize(2, casper.ev.open.app.M0.scaleFont(12.0f));
+                button.setTypeface(casper.ev.open.app.M0.getBoldTypeface());
                 button.setTextColor(i);
                 button.setIncludeFontPadding(false);
                 button.setGravity(49);
@@ -7140,16 +7153,15 @@ public class VehicleActivity extends Activity {
 
     TextView m2(float f, int i, boolean z) {
         C0048m c0048m = new C0048m(this);
-        c0048m.setTextSize(2, w2() * f);
         c0048m.setTextColor(i);
         c0048m.setSingleLine(true);
         if (f >= 26.0f) {
-            c0048m.setTypeface(Typeface.create(casper.ev.open.app.M0.t, 0));
+            c0048m.setTextSize(2, w2() * casper.ev.open.app.M0.scaleKpi(f));
+            c0048m.setTypeface(casper.ev.open.app.M0.getDisplayTypeface());
             return c0048m;
         }
-        if (z) {
-            c0048m.setTypeface(Typeface.create(casper.ev.open.app.M0.u, 0));
-        }
+        c0048m.setTextSize(2, w2() * casper.ev.open.app.M0.scaleFont(f));
+        c0048m.setTypeface(z ? casper.ev.open.app.M0.getBoldTypeface() : casper.ev.open.app.M0.getRegularTypeface());
         return c0048m;
     }
 
@@ -10346,7 +10358,7 @@ public class VehicleActivity extends Activity {
         linearLayout2.addView(this.S1);
         B.addView(linearLayout2);
         x2(B, "유틸리티 모드로 차량을 제어합니다.", 14.0f, AbstractC0020f.b, false, 6);
-        this.f6 = new C0012d(this, w2(), Typeface.create(casper.ev.open.app.M0.u, 0), Typeface.create(casper.ev.open.app.M0.t, 0));
+        this.f6 = new C0012d(this, w2() * casper.ev.open.app.M0.fontScale, casper.ev.open.app.M0.getBoldTypeface(), casper.ev.open.app.M0.getDisplayTypeface());
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, 0, 1.0f);
         layoutParams.topMargin = n0(8.0f);
         B.addView(this.f6, layoutParams);

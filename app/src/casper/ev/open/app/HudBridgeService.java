@@ -63,7 +63,7 @@ public class HudBridgeService extends Service {
     private static final long STOCK_TBT_MOVING_STALE_MS = 45000L;
     private static final long AA_SYS_LOST_GRACE_MS = 12000L;
     private static final long DEST_ARRIVE_HOLD_MS = 5000L;
-    private static final long VEH_POLL_MS = 100L;
+    private static final long VEH_POLL_MS = 200L;
     private static final long AA_SYS_POLL_MS = 500L;
     private static volatile Method sSysPropGet = null;
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -76,6 +76,8 @@ public class HudBridgeService extends Service {
         String usbStatus = "USB 대기 중";
         String usbVidPid = "";
         String usbEndpointInfo = "";
+        String usbPermPath = HudUsbHost.PERM_PATH_NONE;
+        String usbPermDetail = "";
         int usbConsecutiveErrors;
         boolean idMatchRequired = true;
         int idMatchState = HudUsbHost.ID_MATCH_NONE;
@@ -94,6 +96,7 @@ public class HudBridgeService extends Service {
         boolean hudCamView = false;
         boolean hudFilmMode = false;
         int hudTbtTtcSec = 30;
+        int hudDesignStyle = HudSender.DEFAULT_DESIGN_STYLE;
         int simMode = SIM_OFF;
         String simLabel = "";
         long seq;
@@ -267,6 +270,35 @@ public class HudBridgeService extends Service {
         }
     }
 
+    static void onUsbAttachedFromFilter(Context ctx, final UsbDevice dev) {
+        if (dev == null || !HudUsbHost.isTargetPureAcm(dev)) {
+            return;
+        }
+        try {
+            HudBridgeService inst = sInstance;
+            if (inst != null && inst.sender != null && inst.sender.getConfigSnapshot().enabled) {
+                inst.lastS9UsbEventMs = SystemClock.elapsedRealtime();
+                Handler h = inst.workerHandler;
+                if (h != null) {
+                    final HudBridgeService targetInst = inst;
+                    h.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (targetInst.sender != null) {
+                                targetInst.sender.getUsbHost().ensureConnected(true);
+                            }
+                        }
+                    });
+                }
+                return;
+            }
+            if (ctx != null && isEnabled(ctx)) {
+                start(ctx);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     static void onNowPlaying(Context ctx, String title, String artist, byte[] artBytes) {
         try {
             HudBridgeService inst = sInstance;
@@ -295,6 +327,8 @@ public class HudBridgeService extends Service {
             snap.usbEndpointInfo = inst.sender.getSelectedEndpointInfo();
             snap.usbConsecutiveErrors = inst.sender.getConsecutiveErrors();
             HudUsbHost host = inst.sender.getUsbHost();
+            snap.usbPermPath = host.getLastPermPath();
+            snap.usbPermDetail = host.getLastPermDetail();
             snap.idMatchRequired = cfg.idMatchRequired;
             snap.idMatchState = host.getIdMatchState();
             snap.targetIdSummary = host.getTargetIdSummary();
@@ -312,6 +346,7 @@ public class HudBridgeService extends Service {
             snap.hudCamView = cfg.hudCamView;
             snap.hudFilmMode = cfg.hudFilmMode;
             snap.hudTbtTtcSec = cfg.hudTbtTtcSec;
+            snap.hudDesignStyle = cfg.hudDesignStyle;
             snap.simMode = inst.simMode;
             snap.simLabel = inst.simLabel;
             snap.seq = inst.sender.getSeq();
@@ -358,6 +393,7 @@ public class HudBridgeService extends Service {
                 snap.hudCamView = cfg.hudCamView;
                 snap.hudFilmMode = cfg.hudFilmMode;
                 snap.hudTbtTtcSec = cfg.hudTbtTtcSec;
+                snap.hudDesignStyle = cfg.hudDesignStyle;
                 probe.close();
             } catch (Throwable ignored) {
             }
@@ -557,22 +593,56 @@ public class HudBridgeService extends Service {
 
     static boolean saveRemoteHudOptions(Context ctx, boolean mirrorH, boolean mirrorV, int dayNight,
                                           int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView) {
-        return saveRemoteHudOptions(ctx, mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView, false, 30);
+        return saveRemoteHudOptions(ctx, mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView, false, 30, HudSender.DEFAULT_DESIGN_STYLE);
     }
 
     static boolean saveRemoteHudOptions(Context ctx, boolean mirrorH, boolean mirrorV, int dayNight,
                                           int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView,
                                           boolean filmMode) {
-        return saveRemoteHudOptions(ctx, mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView, filmMode, 30);
+        return saveRemoteHudOptions(ctx, mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView, filmMode, 30, HudSender.DEFAULT_DESIGN_STYLE);
     }
 
     static boolean saveRemoteHudOptions(Context ctx, boolean mirrorH, boolean mirrorV, int dayNight,
                                           int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView,
                                           boolean filmMode, int tbtTtcSec) {
         HudBridgeService inst = sInstance;
+        int curStyle = (inst != null && inst.sender != null)
+                ? inst.sender.getConfigSnapshot().hudDesignStyle
+                : HudSender.DEFAULT_DESIGN_STYLE;
+        return saveRemoteHudOptions(ctx, mirrorH, mirrorV, dayNight, nightBrightPct, tunnelFast, dayHbm, camView, filmMode, tbtTtcSec, curStyle);
+    }
+
+    static boolean saveRemoteHudDesignStyle(Context ctx, int designStyle) {
+        HudBridgeService inst = sInstance;
+        if (inst != null && inst.sender != null) {
+            boolean ok = inst.sender.saveRemoteHudDesignStyle(designStyle);
+            if (ok) {
+                inst.triggerImmediateTick();
+            }
+            return ok;
+        }
+        if (ctx == null) {
+            return false;
+        }
+        try {
+            HudSender probe = new HudSender(ctx);
+            try {
+                return probe.saveRemoteHudDesignStyle(designStyle);
+            } finally {
+                probe.close();
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static boolean saveRemoteHudOptions(Context ctx, boolean mirrorH, boolean mirrorV, int dayNight,
+                                          int nightBrightPct, boolean tunnelFast, boolean dayHbm, boolean camView,
+                                          boolean filmMode, int tbtTtcSec, int designStyle) {
+        HudBridgeService inst = sInstance;
         if (inst != null && inst.sender != null) {
             boolean ok = inst.sender.saveRemoteHudOptions(mirrorH, mirrorV, dayNight,
-                    nightBrightPct, tunnelFast, dayHbm, camView, filmMode, tbtTtcSec);
+                    nightBrightPct, tunnelFast, dayHbm, camView, filmMode, tbtTtcSec, designStyle);
             if (ok) {
                 inst.triggerImmediateTick();
             }
@@ -585,7 +655,7 @@ public class HudBridgeService extends Service {
             HudSender probe = new HudSender(ctx);
             try {
                 return probe.saveRemoteHudOptions(mirrorH, mirrorV, dayNight,
-                        nightBrightPct, tunnelFast, dayHbm, camView, filmMode, tbtTtcSec);
+                        nightBrightPct, tunnelFast, dayHbm, camView, filmMode, tbtTtcSec, designStyle);
             } finally {
                 probe.close();
             }
@@ -1225,10 +1295,13 @@ public class HudBridgeService extends Service {
             // - Only clears when route ends (aaLive=false) or after destination arrival hold (5s).
             boolean aaArrivedDone = aaDestArrived && aaDestArrivedAtMs > 0L && (now - aaDestArrivedAtMs) >= DEST_ARRIVE_HOLD_MS;
             boolean aaTbtActive = aaLive && !aaArrivedDone && (!"NONE".equals(aaDir) || aaTbtEv > 0);
-            // - Stock navi fallback holds last turn indefinitely when stopped, expires after 45s while moving.
+            // - Stock navi fallback: guard against stale ghost TBT during AA Free Drive
+            //   (max 120s while stopped, 45s while moving; ignore zero-distance non-DEST noise).
+            long stockTbtLimitMs = isStopped ? 120000L : STOCK_TBT_MOVING_STALE_MS;
             boolean stockTbtFresh = stockTbtAgeMs >= 0L
-                    && (isStopped || stockTbtAgeMs <= STOCK_TBT_MOVING_STALE_MS)
-                    && !"NONE".equals(stockTbtDir);
+                    && stockTbtAgeMs <= stockTbtLimitMs
+                    && !"NONE".equals(stockTbtDir)
+                    && (stockTbtDistM > 0 || "DEST".equals(stockTbtDir));
             source = "NONE";
             dir = "NONE";
             distM = 0;
@@ -1265,19 +1338,21 @@ public class HudBridgeService extends Service {
                 thirdDistM = stockThirdDistM;
             }
 
-            // Lane guidance: latch AA lanes while aaLive (do NOT wipe at red light after 15s!);
-            // infer recommended lanes from stock MNSoft 0xF1 (+/-50m) when AA omits them,
-            // and pass through stock intersection lanes during Free Drive.
+            // Lane guidance: emit only while route guidance is active (keeps Free Drive clean);
+            // infer recommended lanes from stock MNSoft 0xF1 (+/-50m) when AA omits them.
+            boolean hasActiveRoute = aaLive || tr.active || stockTbtFresh;
             boolean aaLanesActive = aaLive && !aaArrivedDone && aaLanesJson.length() > 2;
             boolean stockLanesActive = stockLanesAgeMs >= 0L
                     && (isStopped || stockLanesAgeMs <= 30000L)
                     && stockLanesJson.length() > 2;
-            lanesJson = HudGuidanceEnhancer.resolveLanesJson(
-                    aaLive || tr.active, aaArrivedDone,
-                    aaLanesActive ? aaLanesJson : "",
-                    stockLanesActive ? stockLanesJson : "",
-                    stockLanesDistM, stockLanesAgeMs,
-                    dir, tbtEv, tbtSide, tbtAng, distM, realSpeedKmh);
+            lanesJson = hasActiveRoute
+                    ? HudGuidanceEnhancer.resolveLanesJson(
+                            aaLive || tr.active, aaArrivedDone,
+                            aaLanesActive ? aaLanesJson : "",
+                            stockLanesActive ? stockLanesJson : "",
+                            stockLanesDistM, stockLanesAgeMs,
+                            dir, tbtEv, tbtSide, tbtAng, distM, realSpeedKmh)
+                    : "";
             if ("NONE".equals(source) && lanesJson.length() > 2) {
                 source = aaLanesActive ? "AA-LANE" : "STOCK-LANE";
             }
@@ -1320,12 +1395,19 @@ public class HudBridgeService extends Service {
         lastCamSection = camSection;
         lastLanesJson = lanesJson;
 
+        float gpsSpeedKmh = -1f;
+        if (curSimMode == SIM_OFF) {
+            try {
+                gpsSpeedKmh = SpeedCalibrator.get(this).getFreshGpsSpeedKmh();
+            } catch (Throwable ignored) {
+            }
+        }
         sender.sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
                 vehTurnSignal, vehBcwLeft, vehBcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
                 tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
                 vehEvBattPct, vehEvRangeKm, vehRegenLv, vehIPedal,
                 vehSccOn, vehSccSet, vehLfaOn, vehHoldState,
-                aaLive ? aaEtaText : "", aaLive ? aaTripMeters : 0, vehGear);
+                aaLive ? aaEtaText : "", aaLive ? aaTripMeters : 0, vehGear, gpsSpeedKmh);
 
         if (sender.isUsbConnected() || curSimMode != SIM_OFF) {
             int clampedHz = Math.max(HudSender.MIN_HZ, Math.min(HudSender.MAX_HZ, cfg.hz));

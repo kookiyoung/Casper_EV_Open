@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Galaxy S9 HUD pure CDC-ACM gadget only (0x1d6b = 7531, 0x0104 = 260) -->
+    <usb-device vendor-id="7531" product-id="260" />
+</resources>

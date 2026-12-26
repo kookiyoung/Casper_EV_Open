@@ -1,0 +1,58 @@
+{
+  "id": "rolls_starlight",
+  "name": "Rolls-Royce Starlight",
+  "desc": "미드나잇 인디고 스타라이트 헤드라이너, 바이올렛 & 펄 실버",
+  "swatch": "#FFA78BFA",
+  "layoutMode": "cards",
+  "iconStyle": 0,
+  "fontRegular": "sans-serif-light",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Bodoni Moda",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 1.02,
+    "kpiScale": 1.12,
+    "koreanStyle": "serif"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF0A0818",
+      "#FF14102E",
+      "#FF04030C"
+    ],
+    "vignetteAlpha": 0.28,
+    "sparkleMode": "particles",
+    "sparkleAccentA": "#FFA78BFA",
+    "sparkleAccentB": "#FFE2E8F0"
+  },
+  "card": {
+    "fillTop": "#B0120F26",
+    "fillBottom": "#C40A0819",
+    "fillActive": "#D61B163A",
+    "borderHighlight": "#62A78BFA",
+    "cornerRadiusDp": 20,
+    "navBarBg": "#CC080614",
+    "navTabActiveBg": "#38A78BFA",
+    "navTabBorder": "#58E2E8F0",
+    "divider": "#26E2E8F0",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF080614",
+    "cardBg": "#B0120F26",
+    "textPrimary": "#FFF7F5FF",
+    "textSecondary": "#FFC4BCE2",
+    "textMuted": "#FF8078A3",
+    "border": "#33A78BFA",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#99A78BFA",
+    "chipBgHi": "#38A78BFA",
+    "okGreen": "#FF34D399",
+    "accent": "#FFA78BFA",
+    "warnAmber": "#FFE2E8F0",
+    "dangerRed": "#FFFB7185"
+  }
+}

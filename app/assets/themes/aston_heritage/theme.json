@@ -1,0 +1,58 @@
+{
+  "id": "aston_heritage",
+  "name": "Aston Martin Heritage",
+  "desc": "새틴 브리티시 레이싱 그린·브러시드 브라스, 라임 에센스",
+  "swatch": "#FFA3E635",
+  "layoutMode": "split",
+  "iconStyle": 1,
+  "fontRegular": "sans-serif-light",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Josefin Sans",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 1.02,
+    "kpiScale": 1.1,
+    "koreanStyle": "sans"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF071510",
+      "#FF0E261E",
+      "#FF040A08"
+    ],
+    "vignetteAlpha": 0.32,
+    "sparkleMode": "sheen",
+    "sparkleAccentA": "#FFA3E635",
+    "sparkleAccentB": "#FFD4AF37"
+  },
+  "card": {
+    "fillTop": "#B80C1E18",
+    "fillBottom": "#CA081410",
+    "fillActive": "#DA122B22",
+    "borderHighlight": "#5CA3E635",
+    "cornerRadiusDp": 10,
+    "navBarBg": "#D206120D",
+    "navTabActiveBg": "#38A3E635",
+    "navTabBorder": "#66D4AF37",
+    "divider": "#26D4AF37",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF06120D",
+    "cardBg": "#B80C1E18",
+    "textPrimary": "#FFF4F9F5",
+    "textSecondary": "#FFB4C9BC",
+    "textMuted": "#FF768D7F",
+    "border": "#33D4AF37",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#99A3E635",
+    "chipBgHi": "#38A3E635",
+    "okGreen": "#FF4ADE80",
+    "accent": "#FFA3E635",
+    "warnAmber": "#FFEAB308",
+    "dangerRed": "#FFFB7185"
+  }
+}

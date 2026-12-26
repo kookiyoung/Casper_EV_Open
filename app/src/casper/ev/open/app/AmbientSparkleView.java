@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -22,8 +24,11 @@ final class AmbientSparkleView extends View {
     private static final int SNOW_COUNT = 18;
 
     private final String themeId;
+    private final String sparkleMode;
     private final float density;
     private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint particlePaintA = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint particlePaintB = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF dstRect = new RectF();
 
@@ -58,8 +63,18 @@ final class AmbientSparkleView extends View {
     AmbientSparkleView(Context ctx, String themeId) {
         super(ctx);
         this.themeId = themeId != null ? themeId : "";
+        ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(this.themeId);
+        this.sparkleMode = ("fun_xmas".equals(this.themeId))
+                ? "xmas"
+                : (pack != null ? pack.sparkleMode : "sheen");
         this.density = ctx.getResources().getDisplayMetrics().density;
-        bakeTextures();
+        int tintA = (resolveAccentA(this.themeId) & 0x00FFFFFF) | 0xFF000000;
+        int tintB = (resolveAccentB(this.themeId) & 0x00FFFFFF) | 0xFF000000;
+        particlePaintA.setColorFilter(new PorterDuffColorFilter(tintA, PorterDuff.Mode.SRC_ATOP));
+        particlePaintB.setColorFilter(new PorterDuffColorFilter(tintB, PorterDuff.Mode.SRC_ATOP));
+        if ("xmas".equals(this.sparkleMode) || "particles".equals(this.sparkleMode)) {
+            bakeTextures();
+        }
         initParticles();
     }
 
@@ -81,7 +96,9 @@ final class AmbientSparkleView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        bakeTextures();
+        if ("xmas".equals(this.sparkleMode) || "particles".equals(this.sparkleMode)) {
+            bakeTextures();
+        }
     }
 
     private static Bitmap createGaussianBokeh(int size, int coreRgb, int haloRgb) {
@@ -219,6 +236,8 @@ final class AmbientSparkleView extends View {
     }
 
     private static int resolveAccentA(String id) {
+        ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(id);
+        if (pack != null) return pack.sparkleAccentA;
         if ("lux_lounge".equals(id)) return 0x2AE2B98B;
         if ("lux_bmw".equals(id)) return 0x2638BDF8;
         if ("lux_mbux".equals(id)) return 0x24A855F7;
@@ -229,6 +248,8 @@ final class AmbientSparkleView extends View {
     }
 
     private static int resolveAccentB(String id) {
+        ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(id);
+        if (pack != null) return pack.sparkleAccentB;
         if ("lux_lounge".equals(id)) return 0x1ED49A6A;
         if ("lux_bmw".equals(id)) return 0x1E818CF8;
         if ("lux_mbux".equals(id)) return 0x1E38BDF8;
@@ -241,7 +262,7 @@ final class AmbientSparkleView extends View {
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (visibility == VISIBLE && active) {
+        if (visibility == VISIBLE && active && !"none".equals(this.sparkleMode)) {
             postInvalidateDelayed(70L);
         }
     }
@@ -249,10 +270,13 @@ final class AmbientSparkleView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (lastW <= 0 || lastH <= 0 || !active || !isShown()) return;
+        if ("none".equals(this.sparkleMode)) return;
 
         float t = SystemClock.uptimeMillis() * 0.001f;
         if ("fun_xmas".equals(themeId)) {
             drawXmasSparkles(canvas, t);
+        } else if ("particles".equals(this.sparkleMode)) {
+            drawLuxuryParticles(canvas, t);
         } else {
             drawThemeSheen(canvas, t);
         }
@@ -260,6 +284,37 @@ final class AmbientSparkleView extends View {
         if (active && getWindowVisibility() == VISIBLE && isShown()) {
             postInvalidateDelayed(70L);
         }
+    }
+
+    private void drawLuxuryParticles(Canvas canvas, float t) {
+        if (warmBokeh == null || warmStar == null) return;
+        int count = Math.min(16, LIGHT_COUNT);
+        for (int i = 0; i < count; i++) {
+            float wave = 0.5f + 0.5f * (float) Math.sin(t * (lightSpeed[i] * 0.65f) + lightPhase[i]);
+            float twinkle = wave * wave * wave;
+
+            float cx = lightX[i] * lastW;
+            float cy = (lightY[i] - (t * 0.005f * (0.6f + (i % 3) * 0.25f))) % 1.0f;
+            if (cy < 0f) cy += 1.0f;
+            cy *= lastH;
+            float half = lightSize[i] * (0.65f + 0.35f * wave);
+
+            Paint p = lightWarm[i] ? particlePaintA : particlePaintB;
+            int haloAlpha = Math.round(14 + 54 * wave);
+            dstRect.set(cx - half, cy - half, cx + half, cy + half);
+            p.setAlpha(haloAlpha);
+            canvas.drawBitmap(warmBokeh, null, dstRect, p);
+
+            if (twinkle > 0.30f) {
+                int glintAlpha = Math.round(125 * twinkle);
+                float starHalf = half * (0.75f + 0.25f * twinkle);
+                dstRect.set(cx - starHalf, cy - starHalf, cx + starHalf, cy + starHalf);
+                p.setAlpha(glintAlpha);
+                canvas.drawBitmap(warmStar, null, dstRect, p);
+            }
+        }
+        particlePaintA.setAlpha(255);
+        particlePaintB.setAlpha(255);
     }
 
     private void drawXmasSparkles(Canvas canvas, float t) {

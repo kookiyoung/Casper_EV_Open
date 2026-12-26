@@ -1,0 +1,58 @@
+{
+  "id": "lux_bmw",
+  "name": "Atelier Hermès (Feu)",
+  "desc": "딥 에스프레소 토고 레더, 에르메스 오렌지 & 샴페인 골드",
+  "swatch": "#FFF3472B",
+  "layoutMode": "cards",
+  "iconStyle": 0,
+  "fontRegular": "sans-serif-light",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Cormorant Garamond",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 1.05,
+    "kpiScale": 1.14,
+    "koreanStyle": "serif"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF140E0C",
+      "#FF1E1410",
+      "#FF0C0806"
+    ],
+    "vignetteAlpha": 0.34,
+    "sparkleMode": "sheen",
+    "sparkleAccentA": "#FFF3472B",
+    "sparkleAccentB": "#FFF6C567"
+  },
+  "card": {
+    "fillTop": "#B81B120E",
+    "fillBottom": "#C8110B09",
+    "fillActive": "#D8281912",
+    "borderHighlight": "#66F6C567",
+    "cornerRadiusDp": 18,
+    "navBarBg": "#CC120C0A",
+    "navTabActiveBg": "#38F3472B",
+    "navTabBorder": "#55F6C567",
+    "divider": "#26F6C567",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF120C0A",
+    "cardBg": "#B81A110D",
+    "textPrimary": "#FFFAF6F2",
+    "textSecondary": "#FFC9B8AA",
+    "textMuted": "#FF8C7A6E",
+    "border": "#33F6C567",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#99F3472B",
+    "chipBgHi": "#3AF3472B",
+    "okGreen": "#FF2CFF9A",
+    "accent": "#FFF3472B",
+    "warnAmber": "#FFF6C567",
+    "dangerRed": "#FFE8364F"
+  }
+}

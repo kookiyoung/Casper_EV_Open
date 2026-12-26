@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="200"
-    android:versionName="1.229"
+    android:versionCode="201"
+    android:versionName="1.230"
     package="casper.ev.open.app">
     <uses-sdk
         android:minSdkVersion="19"
@@ -61,6 +61,21 @@
             android:screenOrientation="landscape"
             android:windowSoftInputMode="stateAlwaysHidden"
             android:configChanges="screenSize|orientation|keyboardHidden"/>
+        <activity
+            android:name="casper.ev.open.app.UsbAttachBridgeActivity"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter"/>
+        </activity>
         <service
             android:name="casper.ev.open.app.HudBridgeService"
             android:exported="false"/>

@@ -169,6 +169,7 @@ final class AaTurnsFit implements AaTbt {
     String lastHudTbtState = "";
     long lastHudTbtMs = 0L;
     String lastHudLanesJson = null;
+    long lastHudLanesMs = 0L;
     String hudNextDir = "NONE";
     int hudNextDistM = 0;
     String hudThirdDir = "NONE";
@@ -216,6 +217,9 @@ final class AaTurnsFit implements AaTbt {
     final int[] aheadUnit = new int[3];
     final int[] aheadE3 = new int[3];
     final boolean[] aheadOk = new boolean[3];
+    final boolean[] aheadStepOk = new boolean[3];
+    boolean protoAheadActive = false;
+    String lastProtoStepsDiag = "";
 
     static int aheadType(int i, int i2) {
         if (i == 3) {
@@ -353,6 +357,7 @@ final class AaTurnsFit implements AaTbt {
     public void nextTurn(String str, int i, int i2, int i3, int i4) {
         if (i2 == EV_DUMP) {
             ProjectionHooks.navigationDump(str);
+            handleProtoAheadDump(str);
             return;
         }
         if (i2 == EV_LANES) {
@@ -400,7 +405,9 @@ final class AaTurnsFit implements AaTbt {
                     this.aheadAng[i5] = i3;
                     this.aheadEv[i5] = i4 & 255;
                     this.aheadExit[i5] = (i4 >> 8) & 255;
+                    this.aheadMeters[i5] = 0;
                     this.aheadOk[i5] = false;
+                    this.aheadStepOk[i5] = true;
                     return;
                 }
                 dropRerouteDue();
@@ -449,12 +456,14 @@ final class AaTurnsFit implements AaTbt {
             }
             if (i4 > 0) {
                 sendAhead(Math.min(i4, 3));
-            } else {
+            } else if (!this.protoAheadActive) {
                 this.hudNextDir = "NONE";
                 this.hudNextDistM = 0;
                 this.hudThirdDir = "NONE";
                 this.hudThirdDistM = 0;
-                broadcastHudTbt(this.navLive && !this.focusNative);
+                if (this.navLive && !this.focusNative) {
+                    broadcastHudTbt(true);
+                }
             }
         }
     }
@@ -826,7 +835,9 @@ final class AaTurnsFit implements AaTbt {
                 this.distStale = ROUNDABOUT_LEFT_IS_A;
                 for (int i2 = 0; i2 < 3; i2++) {
                     this.aheadOk[i2] = false;
+                    this.aheadStepOk[i2] = false;
                 }
+                this.protoAheadActive = false;
                 dropRerouteDue();
                 this.nearKey = null;
                 this.nearLast = -1;
@@ -898,6 +909,12 @@ final class AaTurnsFit implements AaTbt {
         this.hudNextDistM = 0;
         this.hudThirdDir = "NONE";
         this.hudThirdDistM = 0;
+        this.protoAheadActive = false;
+        for (int k = 0; k < 3; k++) {
+            this.aheadOk[k] = false;
+            this.aheadStepOk[k] = false;
+        }
+        this.lastHudLanesMs = 0L;
         broadcastHudTbt(false);
         broadcastHudLanes("");
     }
@@ -932,6 +949,12 @@ final class AaTurnsFit implements AaTbt {
         this.hudNextDistM = 0;
         this.hudThirdDir = "NONE";
         this.hudThirdDistM = 0;
+        this.protoAheadActive = false;
+        for (int k = 0; k < 3; k++) {
+            this.aheadOk[k] = false;
+            this.aheadStepOk[k] = false;
+        }
+        this.lastHudLanesMs = 0L;
         broadcastHudTbt(false);
         broadcastHudLanes("");
     }
@@ -951,6 +974,12 @@ final class AaTurnsFit implements AaTbt {
             this.hudNextDistM = 0;
             this.hudThirdDir = "NONE";
             this.hudThirdDistM = 0;
+            this.protoAheadActive = false;
+            for (int k = 0; k < 3; k++) {
+                this.aheadOk[k] = false;
+                this.aheadStepOk[k] = false;
+            }
+            this.lastHudLanesMs = 0L;
             broadcastHudTbt(false);
             broadcastHudLanes("");
         }
@@ -1107,6 +1136,11 @@ final class AaTurnsFit implements AaTbt {
         this.hudNextDistM = 0;
         this.hudThirdDir = "NONE";
         this.hudThirdDistM = 0;
+        this.protoAheadActive = false;
+        for (int k = 0; k < 3; k++) {
+            this.aheadOk[k] = false;
+            this.aheadStepOk[k] = false;
+        }
         this.hudFresh = false;
         this.hudRoad = null;
         broadcastHudTbt(false);
@@ -1687,9 +1721,15 @@ final class AaTurnsFit implements AaTbt {
         this.hudNextDistM = 0;
         this.hudThirdDir = "NONE";
         this.hudThirdDistM = 0;
+        this.protoAheadActive = false;
+        for (int k = 0; k < 3; k++) {
+            this.aheadOk[k] = false;
+            this.aheadStepOk[k] = false;
+        }
         this.hudFresh = false;
         this.hudRoad = null;
         this.laneCount = 0;
+        this.lastHudLanesMs = 0L;
         this.cluster.turnListNew(new byte[]{HUD_LIST, 0});
         this.cluster.turnListNew(new byte[]{HUD_LIST, 0});
         broadcastHudLanes("");
@@ -1726,7 +1766,7 @@ final class AaTurnsFit implements AaTbt {
             str = "";
         }
         if (str.length() >= 2) {
-            i = hexByte(str, 0);
+            i = AaTurns.hexByteAny(str, 0);
             if (i < 0 || i > 8) {
                 return;
             }
@@ -1738,13 +1778,13 @@ final class AaTurnsFit implements AaTbt {
         bArr[1] = (byte) i;
         for (int i2 = 0; i2 < i; i2++) {
             int i3 = i2 * 8;
-            int hexByte = hexByte(str, i3 + 2);
+            int hexByte = AaTurns.hexByteAny(str, i3 + 2);
             if (hexByte < 0) {
                 return;
             }
             bArr[i2 + 3] = (byte) hexByte;
             for (int i4 = 0; i4 < 3; i4++) {
-                int hexByte2 = hexByte(str, i3 + 4 + (i4 * 2));
+                int hexByte2 = AaTurns.hexByteAny(str, i3 + 4 + (i4 * 2));
                 if (hexByte2 < 0) {
                     return;
                 }
@@ -1848,10 +1888,12 @@ final class AaTurnsFit implements AaTbt {
         try {
             String safeRaw = rawHex != null ? rawHex : "";
             String json = AaTurns.parseAaLanesHexToJson(safeRaw);
-            if (json.equals(this.lastHudLanesJson)) {
+            long nowMs = SystemClock.elapsedRealtime();
+            if (json.equals(this.lastHudLanesJson) && (json.length() == 0 || (nowMs - this.lastHudLanesMs) < 3000L)) {
                 return;
             }
             this.lastHudLanesJson = json;
+            this.lastHudLanesMs = nowMs;
             if (json.length() > 0) {
                 android.util.Log.i("CasperHUD-AA", "AA lane guidance raw=" + safeRaw + " json=" + json);
                 if (this.log != null) {
@@ -1921,6 +1963,51 @@ final class AaTurnsFit implements AaTbt {
         return aheadType(i, i2);
     }
 
+    void handleProtoAheadDump(String str) {
+        if (str == null || !str.startsWith("S ")) {
+            return;
+        }
+        try {
+            AaNavProtoParser.ParsedSteps ps = AaNavProtoParser.parseState(str);
+            if (ps == null) {
+                return;
+            }
+            if (!ps.summary.equals(this.lastProtoStepsDiag)) {
+                this.lastProtoStepsDiag = ps.summary;
+                android.util.Log.i("CasperHUD-AA", "AA 0x8006 " + ps.summary);
+                if (this.log != null) {
+                    this.log.line("HUD AA 0x8006 " + ps.summary);
+                }
+            }
+            if (ps.stepCount >= 2 && !"NONE".equals(ps.nextDir)) {
+                int nDist = ps.nextDistM > 0
+                        ? ps.nextDistM
+                        : (ps.nextDir.equals(this.hudNextDir) ? this.hudNextDistM : 0);
+                int tDist = ps.thirdDistM > 0
+                        ? ps.thirdDistM
+                        : (ps.thirdDir.equals(this.hudThirdDir) ? this.hudThirdDistM : 0);
+                this.hudNextDir = ps.nextDir;
+                this.hudNextDistM = nDist;
+                this.hudThirdDir = ps.thirdDir;
+                this.hudThirdDistM = "NONE".equals(ps.thirdDir) ? 0 : tDist;
+                this.protoAheadActive = true;
+                if (this.navLive && !this.focusNative) {
+                    broadcastHudTbt(true);
+                }
+            } else if (ps.stepCount == 1 && this.protoAheadActive) {
+                this.protoAheadActive = false;
+                this.hudNextDir = "NONE";
+                this.hudNextDistM = 0;
+                this.hudThirdDir = "NONE";
+                this.hudThirdDistM = 0;
+                if (this.navLive && !this.focusNative) {
+                    broadcastHudTbt(true);
+                }
+            }
+        } catch (Throwable unused) {
+        }
+    }
+
     void sendAhead(int i) {
         float f;
         int i2;
@@ -1929,99 +2016,118 @@ final class AaTurnsFit implements AaTbt {
         }
         int i3 = 0;
         int i4 = 0;
-        for (int i5 = 0; i5 < i; i5++) {
+        int maxAhead = Math.min(i, 3);
+        for (int i5 = 0; i5 < maxAhead; i5++) {
             if (this.aheadOk[i5]) {
                 i4++;
             }
         }
-        if (i4 == 0) {
-            return;
+        if (i4 > 0) {
+            int distanceUnit = Car.distanceUnit(this.context);
+            Cluster.Turn[] turnArr = new Cluster.Turn[i4];
+            int i6 = 0;
+            int i7 = 0;
+            while (true) {
+                int i8 = 3;
+                if (i6 >= maxAhead || i7 >= i4) {
+                    break;
+                }
+                if (this.aheadOk[i6]) {
+                    Cluster.Turn turn = new Cluster.Turn();
+                    turn.type = aheadType(this.aheadEv[i6], this.aheadSide[i6], this.aheadName[i6]);
+                    turn.direction = Math.max(this.aheadAng[i6], i3);
+                    turn.traffic = i3;
+                    int i9 = i7 + 1;
+                    turn.no = i9;
+                    String str = this.aheadName[i6];
+                    String str2 = "";
+                    if (str == null) {
+                        str = "";
+                    }
+                    turn.name = str;
+                    int i10 = this.aheadExit[i6];
+                    if (i10 != 255 && i10 >= 0) {
+                        str2 = String.valueOf(i10);
+                    }
+                    turn.exitNumber = str2;
+                    int i11 = this.aheadMeters[i6];
+                    int i12 = this.aheadE3[i6];
+                    int i13 = this.aheadUnit[i6];
+                    float f2 = i11;
+                    if (i12 < 0) {
+                        f = f2;
+                        i2 = 0;
+                    } else if (i13 == 2 || i13 == 3) {
+                        f = i12 / 1000.0f;
+                        i2 = 1;
+                    } else if (i13 == 4 || i13 == 5) {
+                        f = i12 / 1000.0f;
+                        i2 = 2;
+                    } else {
+                        f = i13 == 6 ? i12 / 1000.0f : i13 == 7 ? (i12 / 1000.0f) * 3.0f : f2;
+                        i2 = 3;
+                    }
+                    if (distanceUnit == 0) {
+                        if (i11 < 1000) {
+                            i8 = 0;
+                        } else {
+                            f2 /= 1000.0f;
+                            i8 = 1;
+                        }
+                    } else if (distanceUnit != 1) {
+                        f2 = f;
+                        i8 = i2;
+                    } else if (i11 < 161) {
+                        f2 *= 3.28084f;
+                    } else {
+                        f2 /= 1609.0f;
+                        i8 = 2;
+                    }
+                    turn.distance = Math.max(0.0f, Math.min(65535.0f, f2));
+                    turn.unit = i8;
+                    turnArr[i7] = turn;
+                    i7 = i9;
+                }
+                i6++;
+                i3 = 0;
+            }
+            this.cluster.turnList(turnArr);
+            sent();
         }
-        int distanceUnit = Car.distanceUnit(this.context);
-        Cluster.Turn[] turnArr = new Cluster.Turn[i4];
-        int i6 = 0;
-        int i7 = 0;
-        while (true) {
-            int i8 = 3;
-            if (i6 >= i || i7 >= i4) {
+        int firstValid = -1;
+        int secondValid = -1;
+        for (int k = 0; k < maxAhead; k++) {
+            if (!this.aheadStepOk[k] && !this.aheadOk[k]) {
+                continue;
+            }
+            String d = AaTurns.mapHudDir(this.aheadEv[k], this.aheadSide[k]);
+            if ("NONE".equals(d)) {
+                continue;
+            }
+            if (firstValid < 0) {
+                firstValid = k;
+            } else if (secondValid < 0) {
+                secondValid = k;
                 break;
             }
-            if (this.aheadOk[i6]) {
-                Cluster.Turn turn = new Cluster.Turn();
-                turn.type = aheadType(this.aheadEv[i6], this.aheadSide[i6], this.aheadName[i6]);
-                turn.direction = Math.max(this.aheadAng[i6], i3);
-                turn.traffic = i3;
-                int i9 = i7 + 1;
-                turn.no = i9;
-                String str = this.aheadName[i6];
-                String str2 = "";
-                if (str == null) {
-                    str = "";
-                }
-                turn.name = str;
-                int i10 = this.aheadExit[i6];
-                if (i10 != 255 && i10 >= 0) {
-                    str2 = String.valueOf(i10);
-                }
-                turn.exitNumber = str2;
-                int i11 = this.aheadMeters[i6];
-                int i12 = this.aheadE3[i6];
-                int i13 = this.aheadUnit[i6];
-                float f2 = i11;
-                if (i12 < 0) {
-                    f = f2;
-                    i2 = 0;
-                } else if (i13 == 2 || i13 == 3) {
-                    f = i12 / 1000.0f;
-                    i2 = 1;
-                } else if (i13 == 4 || i13 == 5) {
-                    f = i12 / 1000.0f;
-                    i2 = 2;
-                } else {
-                    f = i13 == 6 ? i12 / 1000.0f : i13 == 7 ? (i12 / 1000.0f) * 3.0f : f2;
-                    i2 = 3;
-                }
-                if (distanceUnit == 0) {
-                    if (i11 < 1000) {
-                        i8 = 0;
-                    } else {
-                        f2 /= 1000.0f;
-                        i8 = 1;
-                    }
-                } else if (distanceUnit != 1) {
-                    f2 = f;
-                    i8 = i2;
-                } else if (i11 < 161) {
-                    f2 *= 3.28084f;
-                } else {
-                    f2 /= 1609.0f;
-                    i8 = 2;
-                }
-                turn.distance = Math.max(0.0f, Math.min(65535.0f, f2));
-                turn.unit = i8;
-                turnArr[i7] = turn;
-                i7 = i9;
-            }
-            i6++;
-            i3 = 0;
         }
-        this.cluster.turnList(turnArr);
-        sent();
-        if (this.aheadOk[0]) {
-            this.nextGapM = this.aheadMeters[0];
-            this.hudNext = aheadType(this.aheadEv[0], this.aheadSide[0], this.aheadName[0]);
-            this.hudThird = this.aheadOk[1] ? aheadType(this.aheadEv[1], this.aheadSide[1], this.aheadName[1]) : 0;
-            this.hudNextDir = AaTurns.mapHudDir(this.aheadEv[0], this.aheadSide[0]);
-            this.hudNextDistM = Math.max(0, this.aheadMeters[0]);
-            if (this.aheadOk[1]) {
-                this.hudThirdDir = AaTurns.mapHudDir(this.aheadEv[1], this.aheadSide[1]);
-                this.hudThirdDistM = Math.max(0, this.aheadMeters[1]);
+        if (firstValid >= 0) {
+            int fDist = this.aheadOk[firstValid] ? Math.max(0, this.aheadMeters[firstValid]) : 0;
+            this.nextGapM = fDist;
+            this.hudNext = aheadType(this.aheadEv[firstValid], this.aheadSide[firstValid], this.aheadName[firstValid]);
+            this.hudThird = secondValid >= 0 ? aheadType(this.aheadEv[secondValid], this.aheadSide[secondValid], this.aheadName[secondValid]) : 0;
+            this.hudNextDir = AaTurns.mapHudDir(this.aheadEv[firstValid], this.aheadSide[firstValid]);
+            this.hudNextDistM = fDist;
+            if (secondValid >= 0) {
+                this.hudThirdDir = AaTurns.mapHudDir(this.aheadEv[secondValid], this.aheadSide[secondValid]);
+                this.hudThirdDistM = this.aheadOk[secondValid] ? Math.max(0, this.aheadMeters[secondValid]) : 0;
             } else {
                 this.hudThirdDir = "NONE";
                 this.hudThirdDistM = 0;
             }
+            this.protoAheadActive = false;
             this.hudFresh = ROUNDABOUT_LEFT_IS_A;
-        } else {
+        } else if (!this.protoAheadActive) {
             this.hudNextDir = "NONE";
             this.hudNextDistM = 0;
             this.hudThirdDir = "NONE";
@@ -2029,8 +2135,11 @@ final class AaTurnsFit implements AaTbt {
         }
         for (int i14 = 0; i14 < 3; i14++) {
             this.aheadOk[i14] = false;
+            this.aheadStepOk[i14] = false;
         }
-        broadcastHudTbt(this.navLive && !this.focusNative);
+        if (this.navLive && !this.focusNative) {
+            broadcastHudTbt(true);
+        }
     }
 
     void sendRemain() {

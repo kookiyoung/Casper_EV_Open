@@ -10,17 +10,22 @@ import android.hardware.usb.UsbEndpoint;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.Process;
 import android.os.SystemClock;
 import android.util.Base64;
 import android.util.Log;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * Unidirectional non-AOA USB Host transport for Gen5W -> Rooted Galaxy S9 HUD.
@@ -59,7 +64,24 @@ final class HudUsbHost {
     static final int TARGET_VID = 0x1D6B;
     static final int TARGET_PID = 0x0104;
     static final String TARGET_VID_PID = "1d6b:0104";
-    static final String TARGET_PRODUCT_NAME = "Casper-S9-HUD";
+    static final String TARGET_PRODUCT_NAME = "S9-HUD-ACM";
+    static final String LEGACY_TARGET_PRODUCT_NAME = "Casper-S9-HUD";
+
+    // USB permission resolution path markers (for logs & live monitor)
+    static final String PERM_PATH_NONE = "NONE";
+    static final String PERM_PATH_ALREADY = "ALREADY";
+    static final String PERM_PATH_AUTO_GRANT = "AUTO_GRANT";
+    static final String PERM_PATH_ROOT_CHMOD = "ROOT_CHMOD";
+    static final String PERM_PATH_FALLBACK_POPUP = "FALLBACK_POPUP";
+
+    private static final Pattern USB_DEV_NODE_PATTERN = Pattern.compile("^/dev/bus/usb/[0-9]+/[0-9]+$");
+    private static final long ROOT_CHMOD_TIMEOUT_MS = 1500L;
+
+    static boolean isTargetProductName(String prod) {
+        return prod != null
+                && (TARGET_PRODUCT_NAME.equalsIgnoreCase(prod)
+                        || LEGACY_TARGET_PRODUCT_NAME.equalsIgnoreCase(prod));
+    }
 
     // Scan ID match gate states
     static final int ID_MATCH_NONE = 0;
@@ -132,6 +154,8 @@ final class HudUsbHost {
     private volatile String statusText = "연결 안 됨 (S9 미감지 · 1d74 차단)";
     private volatile String connectedVidPid = "";
     private volatile String selectedEndpointInfo = "";
+    private volatile String lastPermPath = PERM_PATH_NONE;
+    private volatile String lastPermDetail = "";
     private volatile int consecutiveErrors = 0;
     private volatile int consecutiveDisconnectCycles = 0;
     private volatile int lastPermRequestedDeviceId = -1;
@@ -233,6 +257,14 @@ final class HudUsbHost {
         return selectedEndpointInfo;
     }
 
+    String getLastPermPath() {
+        return lastPermPath;
+    }
+
+    String getLastPermDetail() {
+        return lastPermDetail;
+    }
+
     int getConsecutiveErrors() {
         return consecutiveErrors;
     }
@@ -297,7 +329,7 @@ final class HudUsbHost {
 
     private boolean isCurrentConnectionMatchedLocked() {
         return isTargetPureAcm(activeDevice)
-                && TARGET_PRODUCT_NAME.equalsIgnoreCase(connectedProductName);
+                && isTargetProductName(connectedProductName);
     }
 
     int getIdMatchState() {
@@ -705,7 +737,7 @@ final class HudUsbHost {
         boolean pureAcm = isTargetPureAcm(target);
 
         if (idMatchRequired) {
-            if (!pureAcm || (productName.length() > 0 && !TARGET_PRODUCT_NAME.equalsIgnoreCase(productName))) {
+            if (!pureAcm || (productName.length() > 0 && !isTargetProductName(productName))) {
                 synchronized (connLock) {
                     disconnectLocked();
                     idMatchState = ID_MATCH_MISMATCH;
@@ -723,19 +755,27 @@ final class HudUsbHost {
             connectedVidPid = vidPid;
             connectedProductName = productName;
             detectedDeviceSummary = detected;
-            selectedEndpointInfo = "권한 대기";
-            idMatchState = pureAcm && TARGET_PRODUCT_NAME.equalsIgnoreCase(productName)
+            selectedEndpointInfo = "권한 확인";
+            idMatchState = pureAcm && isTargetProductName(productName)
                     ? ID_MATCH_OK
                     : ID_MATCH_NONE;
+            if (pureAcm && !isBlacklistedDevice(target) && tryAutoGrantPermission(target)) {
+                return openNonAoaInterface(target);
+            }
             int devId = target.getDeviceId();
             if (forceNow || devId != lastPermRequestedDeviceId) {
                 lastPermRequestedDeviceId = devId;
+                lastPermPath = PERM_PATH_FALLBACK_POPUP;
+                Log.w(TAG, "[USB-PERM] " + PERM_PATH_FALLBACK_POPUP + " for " + vidPid + " (" + lastPermDetail + ")");
                 boolean reqOk = requestPermissionInternal(appCtx, target);
-                statusText = reqOk ? ("USB " + vidPid + " 권한 요청 중") : ("USB " + vidPid + " 권한 필요");
+                statusText = reqOk ? ("USB " + vidPid + " 권한 요청 중 (팝업)") : ("USB " + vidPid + " 권한 필요");
             } else {
                 statusText = "USB " + vidPid + " 권한 필요";
             }
             return false;
+        } else if (PERM_PATH_NONE.equals(lastPermPath)) {
+            lastPermPath = PERM_PATH_ALREADY;
+            lastPermDetail = "";
         }
 
         return openNonAoaInterface(target);
@@ -749,6 +789,160 @@ final class HudUsbHost {
             selectedEndpointInfo = "";
             detectedDeviceSummary = "(연결 안 됨)";
             statusText = "연결 안 됨 (S9 미감지 · 1d74 차단)";
+        }
+    }
+
+    /**
+     * 3-tier silent USB permission grant strictly limited to target S9 pure-ACM (1d6b:0104, never 1d74):
+     *   1) Direct IUsbManager.grantDevicePermission + setDevicePackage reflection
+     *   2) system_server Binder op=15 (casper.ev.open.vehicle running as UID 1000)
+     *   3) su chmod 666 /dev/bus/usb/<bus>/<dev> + openDevice accessibility probe
+     * Falls back to standard requestPermission() popup only if all three fail.
+     */
+    private boolean tryAutoGrantPermission(UsbDevice target) {
+        if (usbManager == null || target == null || isBlacklistedDevice(target) || !isTargetPureAcm(target)) {
+            return false;
+        }
+        String pkg = appCtx.getPackageName();
+        int uid = Process.myUid();
+        int userId = uid / 100000;
+        StringBuilder failNote = new StringBuilder(96);
+
+        // Tier 1: Direct IUsbManager reflection inside app process
+        try {
+            Object usbBinder = Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String.class)
+                    .invoke(null, "usb");
+            if (usbBinder != null) {
+                Object iUsb = Class.forName("android.hardware.usb.IUsbManager$Stub")
+                        .getMethod("asInterface", IBinder.class)
+                        .invoke(null, usbBinder);
+                if (iUsb != null) {
+                    Method grant = iUsb.getClass().getMethod("grantDevicePermission", UsbDevice.class, int.class);
+                    grant.invoke(iUsb, target, Integer.valueOf(uid));
+                    try {
+                        Method setPkg3 = iUsb.getClass().getMethod("setDevicePackage", UsbDevice.class, String.class, int.class);
+                        setPkg3.invoke(iUsb, target, pkg, Integer.valueOf(userId));
+                    } catch (NoSuchMethodException nsme) {
+                        try {
+                            Method setPkg2 = iUsb.getClass().getMethod("setDevicePackage", UsbDevice.class, String.class);
+                            setPkg2.invoke(iUsb, target, pkg);
+                        } catch (Throwable ignored2) {
+                        }
+                    } catch (Throwable ignoredSet) {
+                    }
+                    if (usbManager.hasPermission(target)) {
+                        lastPermPath = PERM_PATH_AUTO_GRANT;
+                        lastPermDetail = "IUsbManager direct";
+                        Log.i(TAG, "[USB-PERM] " + PERM_PATH_AUTO_GRANT + " (direct)");
+                        return true;
+                    }
+                    failNote.append("direct:no_perm ");
+                }
+            }
+        } catch (Throwable t) {
+            Throwable cause = t.getCause() != null ? t.getCause() : t;
+            failNote.append("direct:").append(cause.getClass().getSimpleName()).append(' ');
+        }
+
+        // Tier 2: system_server vehicle-mod Binder op=15 (holds MANAGE_USB)
+        try {
+            IBinder veh = AbstractC0024g.n("casper.ev.open.vehicle");
+            if (veh != null) {
+                Parcel data = Parcel.obtain();
+                Parcel reply = Parcel.obtain();
+                String resp = "";
+                try {
+                    data.writeInterfaceToken("casper.ev.open.vehicle.IVehicle");
+                    data.writeString(pkg);
+                    target.writeToParcel(data, 0);
+                    if (veh.transact(15, data, reply, 0)) {
+                        resp = reply.readString();
+                    }
+                } finally {
+                    data.recycle();
+                    reply.recycle();
+                }
+                if ("ok".equals(resp) && usbManager.hasPermission(target)) {
+                    lastPermPath = PERM_PATH_AUTO_GRANT;
+                    lastPermDetail = "system_server op=15";
+                    Log.i(TAG, "[USB-PERM] " + PERM_PATH_AUTO_GRANT + " (system_server op=15)");
+                    return true;
+                }
+                failNote.append("sys:").append(resp != null && resp.length() > 0 ? resp : "empty").append(' ');
+            } else {
+                failNote.append("sys:no_svc ");
+            }
+        } catch (Throwable t) {
+            failNote.append("sys:").append(t.getClass().getSimpleName()).append(' ');
+        }
+
+        // Tier 3: Root su chmod 666 on validated /dev/bus/usb/<bus>/<dev>
+        try {
+            String devPath = target.getDeviceName();
+            if (devPath != null && USB_DEV_NODE_PATTERN.matcher(devPath).matches()) {
+                int rc = runBoundedRootChmod(devPath);
+                if (usbManager.hasPermission(target)) {
+                    lastPermPath = PERM_PATH_ROOT_CHMOD;
+                    lastPermDetail = devPath;
+                    Log.i(TAG, "[USB-PERM] " + PERM_PATH_ROOT_CHMOD + " (" + devPath + ", hasPerm=true)");
+                    return true;
+                }
+                UsbDeviceConnection probe = null;
+                try {
+                    probe = usbManager.openDevice(target);
+                } catch (Throwable ignoredProbe) {
+                }
+                if (probe != null) {
+                    try {
+                        probe.close();
+                    } catch (Throwable ignoredClose) {
+                    }
+                    lastPermPath = PERM_PATH_ROOT_CHMOD;
+                    lastPermDetail = devPath + " (open ok)";
+                    Log.i(TAG, "[USB-PERM] " + PERM_PATH_ROOT_CHMOD + " (" + devPath + ", open ok)");
+                    return true;
+                }
+                failNote.append("chmod:rc=").append(rc);
+            } else {
+                failNote.append("chmod:bad_node");
+            }
+        } catch (Throwable t) {
+            failNote.append("chmod:").append(t.getClass().getSimpleName());
+        }
+
+        lastPermDetail = failNote.toString().trim();
+        return false;
+    }
+
+    private static int runBoundedRootChmod(String devPath) {
+        java.lang.Process proc = null;
+        try {
+            proc = Runtime.getRuntime().exec(new String[]{"su", "-c", "chmod 666 " + devPath});
+            long deadline = SystemClock.elapsedRealtime() + ROOT_CHMOD_TIMEOUT_MS;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                try {
+                    return proc.exitValue();
+                } catch (IllegalThreadStateException notDone) {
+                    try {
+                        Thread.sleep(50L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return -2;
+                    }
+                }
+            }
+            proc.destroy();
+            return -1;
+        } catch (Throwable ignored) {
+            return -3;
+        } finally {
+            if (proc != null) {
+                try {
+                    proc.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
@@ -809,12 +1003,25 @@ final class HudUsbHost {
                 return "스캔 ID 불일치 (" + vidPid + ") — S9을 ACM(1d6b:0104) 모드로 전환하세요";
             }
             if (usbManager.hasPermission(target)) {
+                if (PERM_PATH_NONE.equals(lastPermPath)) {
+                    lastPermPath = PERM_PATH_ALREADY;
+                    lastPermDetail = "";
+                }
                 boolean ok = ensureConnected(true);
                 return ok ? ("권한 있음 · 연결 성공 (" + connectedVidPid + ")") : ("권한 있음 · " + statusText);
             }
+            if (isTargetPureAcm(target) && !isBlacklistedDevice(target) && tryAutoGrantPermission(target)) {
+                boolean ok = ensureConnected(true);
+                return ok
+                        ? ("자동 승인 성공 [" + lastPermPath + "] · 연결됨 (" + connectedVidPid + ")")
+                        : ("자동 승인 [" + lastPermPath + "] · " + statusText);
+            }
             lastPermRequestedDeviceId = target.getDeviceId();
+            lastPermPath = PERM_PATH_FALLBACK_POPUP;
+            Log.w(TAG, "[USB-PERM] " + PERM_PATH_FALLBACK_POPUP + " manual request (" + lastPermDetail + ")");
             if (requestPermissionInternal(ctx, target)) {
-                return String.format(Locale.US, "권한 요청 발송 (%04x:%04x)", target.getVendorId(), target.getProductId());
+                return String.format(Locale.US, "권한 요청 발송 (%04x:%04x · %s)",
+                        target.getVendorId(), target.getProductId(), PERM_PATH_FALLBACK_POPUP);
             }
             return "권한 요청 실패";
         } catch (Throwable t) {
@@ -843,7 +1050,7 @@ final class HudUsbHost {
                 return false;
             }
             wireProd = resolveProductName(dev, conn);
-            boolean matched = isTargetPureAcm(dev) && TARGET_PRODUCT_NAME.equalsIgnoreCase(wireProd);
+            boolean matched = isTargetPureAcm(dev) && isTargetProductName(wireProd);
             if (idMatchRequired && !matched) {
                 conn.close();
                 synchronized (connLock) {
@@ -907,7 +1114,7 @@ final class HudUsbHost {
                 sel.outEp.getAddress(),
                 sel.outEp.getMaxPacketSize());
 
-        boolean finalMatched = isTargetPureAcm(dev) && TARGET_PRODUCT_NAME.equalsIgnoreCase(wireProd);
+        boolean finalMatched = isTargetPureAcm(dev) && isTargetProductName(wireProd);
         String detected = formatDeviceSummary(vidPid, wireProd);
         synchronized (connLock) {
             disconnectLocked();
@@ -1173,7 +1380,7 @@ final class HudUsbHost {
                         if (modeOn) {
                             if (vid == VID_TELEMATICS_MODEM) {
                                 tag = " [내장모뎀-1d74-차단]";
-                            } else if (isTargetPureAcm(d) && TARGET_PRODUCT_NAME.equalsIgnoreCase(prod)) {
+                            } else if (isTargetPureAcm(d) && isTargetProductName(prod)) {
                                 tag = " [S9-HUD 일치]";
                             } else if (isTargetPureAcm(d)) {
                                 tag = prod.length() == 0 ? " [1d6b:0104 · Product권한확인]" : " [1d6b:0104-이름불일치]";
@@ -1272,6 +1479,7 @@ final class HudUsbHost {
         sb.append("감지 ID: ").append(detectedDeviceSummary).append('\n');
         sb.append("게이트: ").append(idMatchRequired ? "ON" : "OFF")
                 .append(" · 판정: ").append(verdict)
+                .append(" · 권한경로=").append(lastPermPath)
                 .append(" · EP=").append(selectedEndpointInfo.length() > 0 ? selectedEndpointInfo : "-");
         return sb.toString();
     }

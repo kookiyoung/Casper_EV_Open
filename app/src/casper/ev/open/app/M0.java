@@ -1,16 +1,17 @@
 package casper.ev.open.app;
 
 import android.content.Context;
+import android.graphics.Typeface;
 
 /* loaded from: classes.dex */
 abstract class M0 {
 
     /* renamed from: a, reason: collision with root package name */
-    static final String[] f49a = {
+    static final String[] BUILTIN_IDS = {
         "lux_bmw", "lux_mbux", "lux_porsche", "lux_audi", "lux_lounge",
         "fun_xmas"
     };
-    static final String[] b = {
+    static final String[] BUILTIN_NAMES = {
         "Bavarian Glass (OS 9)",
         "Hyper Aurora (Zero-Layer)",
         "Sport Chrono (Gold)",
@@ -18,7 +19,7 @@ abstract class M0 {
         "Atelier Lounge (Bronze)",
         "크리스마스 (9페이지 겨울밤)"
     };
-    static final String[] desc = {
+    static final String[] BUILTIN_DESCS = {
         "사파이어 블루 광선, 스모크 글래스 카드",
         "옵시디언 블랙 · 바이올렛 오로라, 네온 크롬 카드",
         "카본 블랙 · 샴페인 골드 라이트바, 티타늄 타일",
@@ -26,10 +27,15 @@ abstract class M0 {
         "웜 에스프레소 · 로즈골드 라운지, 캐시미어 카드",
         "우측 대형 트리 · 페이지마다 다른 겨울밤 정취, 반투명 유리 카드"
     };
-    static final int[] swatch = {
+    static final int[] BUILTIN_SWATCHES = {
         0xFF38BDF8, 0xFFC084FC, 0xFFF59E0B, 0xFFF43F5E, 0xFFE2B98B,
         0xFFDC2626
     };
+
+    static String[] f49a = BUILTIN_IDS.clone();
+    static String[] b = BUILTIN_NAMES.clone();
+    static String[] desc = BUILTIN_DESCS.clone();
+    static int[] swatch = BUILTIN_SWATCHES.clone();
 
     static String c = "";
     static String d = "left";
@@ -50,27 +56,171 @@ abstract class M0 {
     static boolean s;
     static String t;
     static String u;
+    static Typeface tfRegular;
+    static Typeface tfBold;
+    static Typeface tfDisplay;
+    static float fontScale = 1.0f;
+    static float kpiScale = 1.0f;
+
+    static Typeface getRegularTypeface() {
+        return tfRegular != null ? tfRegular : Typeface.create(t != null ? t : "sans-serif-light", 0);
+    }
+
+    static Typeface getBoldTypeface() {
+        return tfBold != null ? tfBold : Typeface.create(u != null ? u : "sans-serif-medium", 0);
+    }
+
+    static Typeface getDisplayTypeface() {
+        if (tfDisplay != null) {
+            return tfDisplay;
+        }
+        return getRegularTypeface();
+    }
+
+    static float scaleFont(float sp) {
+        return sp * fontScale;
+    }
+
+    static float scaleKpi(float sp) {
+        return sp * kpiScale;
+    }
+
+    static synchronized void rebuildThemeLists() {
+        java.util.List<String> ids = new java.util.ArrayList<String>();
+        java.util.List<String> names = new java.util.ArrayList<String>();
+        java.util.List<String> descs = new java.util.ArrayList<String>();
+        java.util.List<Integer> swatches = new java.util.ArrayList<Integer>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<String>();
+
+        int xmasIdx = -1;
+        for (int idx = 0; idx < BUILTIN_IDS.length; idx++) {
+            String bid = BUILTIN_IDS[idx];
+            if (ExternalThemeManager.PROTECTED_ID.equals(bid)) {
+                xmasIdx = idx;
+                continue;
+            }
+            seen.add(bid);
+            ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(bid);
+            if (pack != null) {
+                ids.add(bid);
+                names.add(pack.name);
+                descs.add((pack.fromSdcard ? "[SD] " : "") + pack.desc);
+                swatches.add(Integer.valueOf(pack.swatch));
+            } else {
+                ids.add(bid);
+                names.add(BUILTIN_NAMES[idx]);
+                descs.add(BUILTIN_DESCS[idx]);
+                swatches.add(Integer.valueOf(BUILTIN_SWATCHES[idx]));
+            }
+        }
+
+        // Insert brand-new external theme packs right before the protected Christmas theme.
+        java.util.Collection<ExternalThemeManager.ThemePack> allPacks = ExternalThemeManager.getAll();
+        for (ExternalThemeManager.ThemePack pack : allPacks) {
+            if (pack == null || ExternalThemeManager.isProtectedId(pack.id) || seen.contains(pack.id)) {
+                continue;
+            }
+            seen.add(pack.id);
+            ids.add(pack.id);
+            names.add(pack.name);
+            descs.add((pack.fromSdcard ? "[SD] " : "") + pack.desc);
+            swatches.add(Integer.valueOf(pack.swatch));
+        }
+
+        if (xmasIdx >= 0) {
+            ids.add(BUILTIN_IDS[xmasIdx]);
+            names.add(BUILTIN_NAMES[xmasIdx]);
+            descs.add(BUILTIN_DESCS[xmasIdx]);
+            swatches.add(Integer.valueOf(BUILTIN_SWATCHES[xmasIdx]));
+        }
+
+        String[] newIds = ids.toArray(new String[ids.size()]);
+        String[] newNames = names.toArray(new String[names.size()]);
+        String[] newDescs = descs.toArray(new String[descs.size()]);
+        int[] newSwatches = new int[swatches.size()];
+        for (int idx = 0; idx < swatches.size(); idx++) {
+            newSwatches[idx] = swatches.get(idx).intValue();
+        }
+        f49a = newIds;
+        b = newNames;
+        desc = newDescs;
+        swatch = newSwatches;
+    }
 
     static boolean isCardsLayout() {
+        ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(c);
+        if (pack != null) {
+            return "cards".equals(pack.layoutMode);
+        }
         return c.equals("lux_bmw") || c.equals("lux_mbux") || c.equals("lux_lounge")
             || c.equals("fun_xmas");
     }
 
     static boolean isSplitLayout() {
+        ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(c);
+        if (pack != null) {
+            return "split".equals(pack.layoutMode);
+        }
         return c.equals("lux_audi");
     }
 
     static boolean isTilesLayout() {
+        ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(c);
+        if (pack != null) {
+            return "tiles".equals(pack.layoutMode);
+        }
         return c.equals("lux_porsche");
     }
 
     static void a(Context context) {
+        ExternalThemeManager.ensureLoaded(context);
         b(d(context));
     }
 
     static void b(String str) {
         c = str;
+        tfRegular = null;
+        tfBold = null;
+        tfDisplay = null;
+        fontScale = 1.0f;
+        kpiScale = 1.0f;
         AbstractC0020f.a(str);
+        if (!ExternalThemeManager.isProtectedId(str)) {
+            ExternalThemeManager.ThemePack pack = ExternalThemeManager.get(str);
+            if (pack != null) {
+                z2.n = pack.iconStyle;
+                c(pack.bgFallback, pack.cardBg, pack.textPrimary, pack.textSecondary, pack.textMuted,
+                  pack.border, pack.chipBg, pack.borderHi, pack.chipBgHi,
+                  pack.okGreen, pack.accent, pack.warnAmber, pack.dangerRed);
+                f = pack.fillTop;
+                g = pack.fillBottom;
+                h = pack.fillActive;
+                i = pack.borderHighlight;
+                j = pack.cornerRadiusDp;
+                p = pack.fallbackGradient;
+                s = false;
+                q = 0.5f;
+                r = 0.0f;
+                k = pack.navBarBg;
+                l = pack.navTabActiveBg;
+                m = pack.navTabBorder;
+                n = pack.divider;
+                o = pack.gaugeTrack;
+                t = pack.fontRegular;
+                u = pack.fontBold;
+                fontScale = pack.fontScale;
+                kpiScale = pack.kpiScale;
+                tfRegular = ExternalThemeManager.loadTypeface(pack, pack.fontRegularFile, pack.fontRegular);
+                tfBold = ExternalThemeManager.loadTypeface(pack, pack.fontBoldFile, pack.fontBold);
+                tfDisplay = ExternalThemeManager.loadTypeface(
+                        pack,
+                        pack.fontDisplayFile != null ? pack.fontDisplayFile : pack.fontRegularFile,
+                        pack.fontRegular);
+                d = "split".equals(pack.layoutMode) ? "label" : "bottom";
+                e = pack.layoutMode;
+                return;
+            }
+        }
         z2.n = (str.equals("ccnc") || str.equals("lux_audi")) ? 1
              : (str.equals("id7") || str.equals("lux_porsche")) ? 2
              : str.equals("rivian") ? 3 : 0;
@@ -363,6 +513,7 @@ abstract class M0 {
     }
 
     static String d(Context context) {
+        ExternalThemeManager.ensureLoaded(context);
         String string = context.getSharedPreferences("theme", 0).getString("id", "lux_bmw");
         if ("mbux".equals(string)) {
             string = "lux_mbux";

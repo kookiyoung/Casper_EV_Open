@@ -42,11 +42,48 @@ final class C0059o2 extends Drawable {
     }
 
     void setPage(int page) {
-        int p = Math.max(0, Math.min(8, page));
+        int p = Math.max(0, Math.min(10, page));
         if (p != this.currentPage) {
             this.currentPage = p;
             invalidateSelf();
         }
+    }
+
+    private static void computeCenterCropRect(int srcW, int srcH, int dstW, int dstH, Rect out) {
+        if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) {
+            out.set(0, 0, Math.max(0, srcW), Math.max(0, srcH));
+            return;
+        }
+        float srcAspect = (float) srcW / (float) srcH;
+        float dstAspect = (float) dstW / (float) dstH;
+        if (Math.abs(srcAspect - dstAspect) < 0.01f) {
+            out.set(0, 0, srcW, srcH);
+            return;
+        }
+        if (srcAspect > dstAspect) {
+            int cropW = Math.max(1, Math.round(srcH * dstAspect));
+            int left = (srcW - cropW) / 2;
+            out.set(left, 0, left + cropW, srcH);
+        } else {
+            int cropH = Math.max(1, Math.round(srcW / dstAspect));
+            int top = (srcH - cropH) / 2;
+            out.set(0, top, srcW, top + cropH);
+        }
+    }
+
+    private void drawVignette(Canvas canvas, Rect bounds, float height, float alpha) {
+        if (alpha <= 0.01f) {
+            return;
+        }
+        int edgeA = Math.min(255, Math.max(0, Math.round(alpha * 255f)));
+        int midA = Math.round(edgeA * 0.35f);
+        int edgeCol = edgeA << 24;
+        int midCol = midA << 24;
+        this.c.setShader(new LinearGradient(0f, 0f, 0f, height,
+                new int[]{edgeCol, midCol, edgeCol},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRect(bounds, this.c);
+        this.c.setShader(null);
     }
 
     C0059o2(String str, float f) {
@@ -98,6 +135,37 @@ final class C0059o2 extends Drawable {
 
         int pg = this.currentPage % 9;
         float t = pg / 8.0f;
+
+        // 0) External theme packs & SD/asset image overrides (0..10 pages). "fun_xmas" is protected.
+        if (!ExternalThemeManager.isProtectedId(this.f154a)) {
+            ExternalThemeManager.ThemePack extPack = ExternalThemeManager.get(this.f154a);
+            if (extPack != null) {
+                int[] gradCols = (extPack.fallbackGradient != null && extPack.fallbackGradient.length >= 2)
+                        ? extPack.fallbackGradient
+                        : new int[]{0xFF0A0F18, 0xFF06080E};
+                this.c.setShader(new LinearGradient(0f, 0f, width, height, gradCols, null, Shader.TileMode.CLAMP));
+                canvas.drawRect(bounds, this.c);
+                this.c.setShader(null);
+                Bitmap extPic = ExternalThemeManager.decodePageBitmap(
+                        sAssets, this.f154a, this.currentPage, bounds.width(), bounds.height());
+                if (extPic != null) {
+                    computeCenterCropRect(extPic.getWidth(), extPic.getHeight(), bounds.width(), bounds.height(), this.srcRect);
+                    canvas.drawBitmap(extPic, this.srcRect, bounds, this.bmpPaint);
+                    extPic.recycle();
+                }
+                drawVignette(canvas, bounds, height, extPack.vignetteAlpha);
+                return;
+            }
+            Bitmap imgOverride = ExternalThemeManager.decodePageBitmap(
+                    sAssets, this.f154a, this.currentPage, bounds.width(), bounds.height());
+            if (imgOverride != null) {
+                computeCenterCropRect(imgOverride.getWidth(), imgOverride.getHeight(), bounds.width(), bounds.height(), this.srcRect);
+                canvas.drawBitmap(imgOverride, this.srcRect, bounds, this.bmpPaint);
+                imgOverride.recycle();
+                drawVignette(canvas, bounds, height, 0.30f);
+                return;
+            }
+        }
 
         // 1) Bavarian Glass (OS 9): per-page sweeping sapphire/cyan volumetric light blades & focal glows
         if (this.f154a.equals("lux_bmw")) {

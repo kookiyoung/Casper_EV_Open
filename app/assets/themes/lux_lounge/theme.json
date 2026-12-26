@@ -1,0 +1,58 @@
+{
+  "id": "lux_lounge",
+  "name": "Cartier Crimson Velvet",
+  "desc": "딥 버건디 벨벳·기요셰 메탈, 크림슨 & 로즈골드",
+  "swatch": "#FFE82E4A",
+  "layoutMode": "cards",
+  "iconStyle": 0,
+  "fontRegular": "sans-serif-light",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Playfair Display",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 1.02,
+    "kpiScale": 1.12,
+    "koreanStyle": "serif"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF17090D",
+      "#FF240F15",
+      "#FF0B0406"
+    ],
+    "vignetteAlpha": 0.34,
+    "sparkleMode": "sheen",
+    "sparkleAccentA": "#FFE82E4A",
+    "sparkleAccentB": "#FFF5BC70"
+  },
+  "card": {
+    "fillTop": "#B81F0D13",
+    "fillBottom": "#C814080C",
+    "fillActive": "#D82D131C",
+    "borderHighlight": "#66F5BC70",
+    "cornerRadiusDp": 18,
+    "navBarBg": "#CC12060A",
+    "navTabActiveBg": "#38E82E4A",
+    "navTabBorder": "#55F5BC70",
+    "divider": "#28F5BC70",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF12060A",
+    "cardBg": "#B81F0D13",
+    "textPrimary": "#FFFCF6F7",
+    "textSecondary": "#FFD2B4BA",
+    "textMuted": "#FF94747B",
+    "border": "#33F5BC70",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#99E82E4A",
+    "chipBgHi": "#3AE82E4A",
+    "okGreen": "#FF34D399",
+    "accent": "#FFE82E4A",
+    "warnAmber": "#FFF5BC70",
+    "dangerRed": "#FFFF3B5C"
+  }
+}

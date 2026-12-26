@@ -79,6 +79,8 @@ public class StatusActivity extends Activity {
     TextView E0;
     Button hudModeBtn;
     TextView hudModeStatusTv;
+    Button hudDesignModeBtn;
+    private static final boolean REQUIRE_ADMIN_PASSWORD = false; // TODO(release): set true for release builds
     LinearLayout F;
     List F0;
     TextView G;
@@ -1747,12 +1749,10 @@ public class StatusActivity extends Activity {
 
     TextView i1(float f, int i, boolean z) {
         C0048m c0048m = new C0048m(this);
-        c0048m.setTextSize(2, f);
+        c0048m.setTextSize(2, casper.ev.open.app.M0.scaleFont(f));
         c0048m.setTextColor(i);
         c0048m.setIncludeFontPadding(false);
-        if (z) {
-            c0048m.setTypeface(Typeface.create("sans-serif-medium", 0));
-        }
+        c0048m.setTypeface(z ? casper.ev.open.app.M0.getBoldTypeface() : casper.ev.open.app.M0.getRegularTypeface());
         return c0048m;
     }
 
@@ -1883,6 +1883,18 @@ public class StatusActivity extends Activity {
     }
 
     void k() {
+        if (!REQUIRE_ADMIN_PASSWORD) {
+            this.H = true;
+            Runnable runnable = this.J;
+            this.J = null;
+            if (runnable == null) {
+                Y0(true);
+            } else {
+                runnable.run();
+                F();
+            }
+            return;
+        }
         StatusActivity statusActivity = this;
         Dialog dialog = new Dialog(statusActivity);
         int i = 1;
@@ -1974,6 +1986,9 @@ public class StatusActivity extends Activity {
     }
 
     void k0() {
+        ExternalThemeManager.reload(this);
+        String[] strArr = casper.ev.open.app.M0.desc;
+        String[] strArr2 = casper.ev.open.app.M0.f49a;
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(1);
         LinearLayout linearLayout = new LinearLayout(this);
@@ -1981,13 +1996,11 @@ public class StatusActivity extends Activity {
         linearLayout.setPadding(B(20.0f), B(14.0f), B(20.0f), B(16.0f));
         linearLayout.setBackgroundDrawable(F0(J0, N0, 18));
         TextView V = V(19.0f, K0, true, 1);
-        V.setText("런처 테마 (7종)");
+        V.setText("런처 테마 (" + strArr2.length + "종)");
         linearLayout.addView(V);
         ScrollView scrollView = new ScrollView(this);
         LinearLayout listBox = new LinearLayout(this);
         listBox.setOrientation(1);
-        String[] strArr = casper.ev.open.app.M0.desc;
-        String[] strArr2 = casper.ev.open.app.M0.f49a;
         for (int r = 0; r < strArr2.length; r += 2) {
             LinearLayout pairRow = new LinearLayout(this);
             pairRow.setOrientation(0);
@@ -2355,7 +2368,11 @@ public class StatusActivity extends Activity {
         LinearLayout.LayoutParams layoutParams3 = new LinearLayout.LayoutParams(0, -1, 1.0f);
         layoutParams3.leftMargin = B(10.0f);
         linearLayout3.addView(linearLayout4, layoutParams2);
-        linearLayout3.addView(linearLayout5, layoutParams3);
+        android.widget.ScrollView adminMidScroll = new android.widget.ScrollView(this);
+        adminMidScroll.setVerticalScrollBarEnabled(false);
+        adminMidScroll.setFillViewport(true);
+        adminMidScroll.addView(linearLayout5, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        linearLayout3.addView(adminMidScroll, layoutParams3);
         LinearLayout L = L("뉴스 · 실험", 38);
         LinearLayout.LayoutParams layoutParams4 = new LinearLayout.LayoutParams(0, -1, 1.0f);
         layoutParams4.leftMargin = B(20.0f);
@@ -2418,7 +2435,7 @@ public class StatusActivity extends Activity {
         V4.setText("3분 안에 여러 번 재부팅하면\nHMG-API가 무선 기능을 끕니다(부팅 보호)");
         V4.setMaxLines(2);
         V4.setSingleLine(false);
-        linearLayout5.addView(e("NEMESIS 재부팅", "헤드유닛을 바로 다시 시작합니다", r5, 120, 48, V4), s(false));
+        linearLayout5.addView(e("NEMESIS 재부팅", "헤드유닛을 바로 다시 시작합니다", r5, 120, 48, V4), wrapRow(false));
         LinearLayout linearLayout6 = new LinearLayout(this);
         linearLayout6.setOrientation(1);
         linearLayout6.setGravity(16);
@@ -2432,12 +2449,12 @@ public class StatusActivity extends Activity {
         this.u.setPadding(0, B(6.0f), 0, 0);
         linearLayout6.addView(i13);
         linearLayout6.addView(this.u);
-        linearLayout5.addView(linearLayout6, s(true));
+        linearLayout5.addView(linearLayout6, wrapRow(true));
         this.hudModeBtn = r("");
         this.hudModeStatusTv = V(16.0f, L0, false, 1);
         linearLayout5.addView(
                 e("S9 HUD 모드", "끄면 HUD 송신 · USB 화이트/블랙리스트 · 무선 AA 개입을 모두 비활성화", this.hudModeBtn, 76, 40, this.hudModeStatusTv),
-                s(true));
+                wrapRow(true));
         this.hudModeBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2446,8 +2463,26 @@ public class StatusActivity extends Activity {
                 StatusActivity.this.refreshHudModeToggle();
                 if (StatusActivity.this.u != null) {
                     StatusActivity.this.u.setText(next
-                            ? "S9 HUD 모드 켜짐 (USB 필터 · 20Hz 송신 활성)"
+                            ? "S9 HUD 모드 켜짐 (USB 필터 · 5Hz 송신 활성)"
                             : "S9 HUD 모드 꺼짐 (USB 화이트/블랙리스트 미적용 · 순정 동작)");
+                }
+            }
+        });
+        this.hudDesignModeBtn = r("");
+        g1(this.hudDesignModeBtn, 1);
+        this.hudDesignModeBtn.setTextSize(2, 16.0f);
+        linearLayout5.addView(
+                j1("HUD 디자인 모드", "모드 A~D · 기본 전환 (S9 실시간 반영)", this.hudDesignModeBtn, 168, 44),
+                wrapRow(true));
+        this.hudDesignModeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(StatusActivity.this);
+                int nextStyle = HudSender.nextDesignStyle(snap.hudDesignStyle);
+                HudBridgeService.saveRemoteHudDesignStyle(StatusActivity.this, nextStyle);
+                StatusActivity.this.refreshHudModeToggle();
+                if (StatusActivity.this.u != null) {
+                    StatusActivity.this.u.setText("HUD 디자인 모드 변경: " + HudSender.designStyleLabel(nextStyle));
                 }
             }
         });
@@ -2455,7 +2490,7 @@ public class StatusActivity extends Activity {
         Button hudOpenBtn = r("열기");
         g1(hudOpenBtn, 1);
         hudOpenBtn.setTextSize(2, 18.0f);
-        linearLayout5.addView(j1("S9 HUD 테스트 · 설정", "실시간 송신 모니터 · 시뮬레이터 · hud.conf", hudOpenBtn, 100, 44), s(true));
+        linearLayout5.addView(j1("S9 HUD 테스트 · 설정", "실시간 송신 모니터 · 시뮬레이터 · hud.conf", hudOpenBtn, 100, 44), wrapRow(true));
         hudOpenBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2468,7 +2503,7 @@ public class StatusActivity extends Activity {
         Button camOpenBtn = r("열기");
         g1(camOpenBtn, 1);
         camOpenBtn.setTextSize(2, 18.0f);
-        linearLayout5.addView(j1("카메라 · CAN(hscan) 검증", "Camera(0) 라이브 · S9 USB 전송 벤치마크 · CAN 탐색", camOpenBtn, 100, 44), s(true));
+        linearLayout5.addView(j1("카메라 · CAN(hscan) 검증", "Camera(0) 라이브 · S9 USB 전송 벤치마크 · CAN 탐색", camOpenBtn, 100, 44), wrapRow(true));
         camOpenBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -2642,16 +2677,19 @@ public class StatusActivity extends Activity {
     }
 
     void refreshHudModeToggle() {
-        if (this.hudModeBtn == null) {
-            return;
+        HudBridgeService.LiveSnapshot snap = HudBridgeService.getLiveSnapshot(this);
+        if (this.hudModeBtn != null) {
+            boolean on = snap.enabled;
+            h1(this.hudModeBtn, on);
+            if (this.hudModeStatusTv != null) {
+                this.hudModeStatusTv.setText(on
+                        ? "ON · S9 USB 필터(1d74 차단 · 1d6b:0104) 및 5Hz 송신 활성"
+                        : "OFF · 순정 USB 동작 (화이트/블랙리스트 미적용 · 송신 중지)");
+                this.hudModeStatusTv.setTextColor(on ? 0xFF4ADE80 : M0);
+            }
         }
-        boolean on = HudBridgeService.isEnabled(this);
-        h1(this.hudModeBtn, on);
-        if (this.hudModeStatusTv != null) {
-            this.hudModeStatusTv.setText(on
-                    ? "ON · S9 USB 필터(1d74 차단 · 1d6b:0104) 및 20Hz 송신 활성"
-                    : "OFF · 순정 USB 동작 (화이트/블랙리스트 미적용 · 송신 중지)");
-            this.hudModeStatusTv.setTextColor(on ? 0xFF4ADE80 : M0);
+        if (this.hudDesignModeBtn != null) {
+            this.hudDesignModeBtn.setText(HudSender.designStyleLabel(snap.hudDesignStyle));
         }
     }
 
@@ -2929,6 +2967,14 @@ public class StatusActivity extends Activity {
     LinearLayout.LayoutParams s(boolean z) {
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, 0, 1.0f);
         if (z) {
+            layoutParams.topMargin = B(10.0f);
+        }
+        return layoutParams;
+    }
+
+    LinearLayout.LayoutParams wrapRow(boolean withTopMargin) {
+        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, -2);
+        if (withTopMargin) {
             layoutParams.topMargin = B(10.0f);
         }
         return layoutParams;

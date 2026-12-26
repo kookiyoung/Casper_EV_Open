@@ -1,0 +1,58 @@
+{
+  "id": "lux_mbux",
+  "name": "Tiffany Obsidian Glass",
+  "desc": "옵시디언 스모크 크리스탈, 티파니 아쿠아 & 퓨어 실버",
+  "swatch": "#FF66F7E8",
+  "layoutMode": "cards",
+  "iconStyle": 1,
+  "fontRegular": "sans-serif-light",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Montserrat",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 0.98,
+    "kpiScale": 1.04,
+    "koreanStyle": "sans"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF071014",
+      "#FF0C1A20",
+      "#FF04080B"
+    ],
+    "vignetteAlpha": 0.3,
+    "sparkleMode": "particles",
+    "sparkleAccentA": "#FF66F7E8",
+    "sparkleAccentB": "#FFE2F1F8"
+  },
+  "card": {
+    "fillTop": "#AE0D181E",
+    "fillBottom": "#C2081014",
+    "fillActive": "#D410232B",
+    "borderHighlight": "#6666F7E8",
+    "cornerRadiusDp": 20,
+    "navBarBg": "#CC071014",
+    "navTabActiveBg": "#3866F7E8",
+    "navTabBorder": "#6666F7E8",
+    "divider": "#2866F7E8",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF060E12",
+    "cardBg": "#AE0D181E",
+    "textPrimary": "#FFF4FFFE",
+    "textSecondary": "#FFAAD4D0",
+    "textMuted": "#FF6D918E",
+    "border": "#3366F7E8",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#9966F7E8",
+    "chipBgHi": "#3666F7E8",
+    "okGreen": "#FF34D399",
+    "accent": "#FF66F7E8",
+    "warnAmber": "#FFFDE047",
+    "dangerRed": "#FFFB7185"
+  }
+}

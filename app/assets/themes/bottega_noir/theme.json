@@ -1,0 +1,58 @@
+{
+  "id": "bottega_noir",
+  "name": "Bottega Intrecciato Noir",
+  "desc": "매트 블랙 인트레치아토 위빙 레더, 파라키트 그린 & 브론즈",
+  "swatch": "#FF32D74B",
+  "layoutMode": "tiles",
+  "iconStyle": 2,
+  "fontRegular": "sans-serif",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Space Grotesk",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 0.96,
+    "kpiScale": 1.02,
+    "koreanStyle": "sans"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF0D0E0D",
+      "#FF161816",
+      "#FF060706"
+    ],
+    "vignetteAlpha": 0.3,
+    "sparkleMode": "none",
+    "sparkleAccentA": "#FF32D74B",
+    "sparkleAccentB": "#FFD4A373"
+  },
+  "card": {
+    "fillTop": "#BC141614",
+    "fillBottom": "#CC0C0E0C",
+    "fillActive": "#DC1C201C",
+    "borderHighlight": "#5832D74B",
+    "cornerRadiusDp": 12,
+    "navBarBg": "#D60A0B0A",
+    "navTabActiveBg": "#3832D74B",
+    "navTabBorder": "#5532D74B",
+    "divider": "#26D4A373",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF0A0B0A",
+    "cardBg": "#BC141614",
+    "textPrimary": "#FFF6F7F5",
+    "textSecondary": "#FFB8BDB6",
+    "textMuted": "#FF787E76",
+    "border": "#33D4A373",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#9932D74B",
+    "chipBgHi": "#3832D74B",
+    "okGreen": "#FF32D74B",
+    "accent": "#FF32D74B",
+    "warnAmber": "#FFD4A373",
+    "dangerRed": "#FFEF4444"
+  }
+}

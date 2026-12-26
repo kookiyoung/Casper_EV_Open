@@ -578,6 +578,15 @@ final class SpeedCalibrator {
         }
     }
 
+    float getFreshGpsSpeedKmh() {
+        long now = SystemClock.elapsedRealtime();
+        float g = lastGpsKmh;
+        if (g >= 0f && lastGpsElapsedMs > 0L && (now - lastGpsElapsedMs) <= GPS_STALE_MS) {
+            return g;
+        }
+        return -1f;
+    }
+
     Snapshot getSnapshot() {
         Snapshot s = new Snapshot();
         long now = SystemClock.elapsedRealtime();

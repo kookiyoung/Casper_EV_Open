@@ -1,0 +1,58 @@
+{
+  "id": "lux_porsche",
+  "name": "Porsche Weissach Chrono",
+  "desc": "포지드 카본·알칸타라, 스포트 크로노 골드 & 티타늄",
+  "swatch": "#FFF5A623",
+  "layoutMode": "tiles",
+  "iconStyle": 3,
+  "fontRegular": "sans-serif",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Rajdhani",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 1.06,
+    "kpiScale": 1.16,
+    "koreanStyle": "sans"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF101114",
+      "#FF17191F",
+      "#FF060709"
+    ],
+    "vignetteAlpha": 0.32,
+    "sparkleMode": "sheen",
+    "sparkleAccentA": "#FFF5A623",
+    "sparkleAccentB": "#FFCBD5E1"
+  },
+  "card": {
+    "fillTop": "#BC15171C",
+    "fillBottom": "#CC0D0E12",
+    "fillActive": "#DC1F222A",
+    "borderHighlight": "#60F5A623",
+    "cornerRadiusDp": 8,
+    "navBarBg": "#D80A0B0E",
+    "navTabActiveBg": "#3AF5A623",
+    "navTabBorder": "#66F5A623",
+    "divider": "#28CBD5E1",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF0B0C0F",
+    "cardBg": "#BC15171C",
+    "textPrimary": "#FFF9F7F4",
+    "textSecondary": "#FFC4C0B8",
+    "textMuted": "#FF807C74",
+    "border": "#33F5A623",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#99F5A623",
+    "chipBgHi": "#3AF5A623",
+    "okGreen": "#FF34D399",
+    "accent": "#FFF5A623",
+    "warnAmber": "#FFFBBF24",
+    "dangerRed": "#FFEF4444"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "id": "lux_audi",
+  "name": "Rolex Perpetual Emerald",
+  "desc": "선버스트 딥 그린·플루티드 베젤, 에메랄드 & 18K 골드",
+  "swatch": "#FF2CFF9A",
+  "layoutMode": "split",
+  "iconStyle": 2,
+  "fontRegular": "sans-serif-light",
+  "fontBold": "sans-serif-medium",
+  "typography": {
+    "family": "Cinzel",
+    "fontRegularFile": "font_regular.ttf",
+    "fontBoldFile": "font_bold.ttf",
+    "fontDisplayFile": "font_display.ttf",
+    "fontScale": 0.94,
+    "kpiScale": 1.08,
+    "koreanStyle": "serif"
+  },
+  "background": {
+    "mode": "per_page",
+    "fallbackGradient": [
+      "#FF06140F",
+      "#FF0A2119",
+      "#FF030A07"
+    ],
+    "vignetteAlpha": 0.33,
+    "sparkleMode": "sheen",
+    "sparkleAccentA": "#FF2CFF9A",
+    "sparkleAccentB": "#FFF6C567"
+  },
+  "card": {
+    "fillTop": "#B60B1D16",
+    "fillBottom": "#C807130E",
+    "fillActive": "#D8102A20",
+    "borderHighlight": "#66F6C567",
+    "cornerRadiusDp": 10,
+    "navBarBg": "#D205110C",
+    "navTabActiveBg": "#382CFF9A",
+    "navTabBorder": "#66F6C567",
+    "divider": "#28F6C567",
+    "gaugeTrack": "#28FFFFFF"
+  },
+  "palette": {
+    "bgFallback": "#FF05110C",
+    "cardBg": "#B60B1D16",
+    "textPrimary": "#FFF5FAF7",
+    "textSecondary": "#FFAAC9B8",
+    "textMuted": "#FF6E8E7D",
+    "border": "#33F6C567",
+    "chipBg": "#24FFFFFF",
+    "borderHi": "#992CFF9A",
+    "chipBgHi": "#382CFF9A",
+    "okGreen": "#FF2CFF9A",
+    "accent": "#FF2CFF9A",
+    "warnAmber": "#FFF6C567",
+    "dangerRed": "#FFFB7185"
+  }
+}
