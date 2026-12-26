@@ -32,6 +32,7 @@ final class SpeedCalibrator {
     private static final long SAMPLE_SPACING_MS = 500L;
     private static final long RECORD_COOLDOWN_MS = 2000L;
     private static final long GPS_STALE_MS = 2000L;
+    private static final long GPS_REG_RETRY_MS = 10000L;
     private static final long LAST_SPEED_HOLD_MS = 1000L;
 
     private static final int MIN_VEHICLE_KMH = 30;
@@ -96,6 +97,7 @@ final class SpeedCalibrator {
     // GPS speed & spike-filter state
     private LocationManager locMgr;
     private boolean gpsRegistered = false;
+    private volatile long lastGpsRegAttemptMs = 0L;
     private volatile float lastGpsKmh = -1f;
     private volatile float lastGpsAccM = -1f;
     private volatile long lastGpsElapsedMs = 0L;
@@ -284,6 +286,7 @@ final class SpeedCalibrator {
             if (gpsRegistered) {
                 return;
             }
+            lastGpsRegAttemptMs = SystemClock.elapsedRealtime();
             try {
                 locMgr = (LocationManager) appCtx.getSystemService(Context.LOCATION_SERVICE);
                 if (locMgr == null) {
@@ -341,10 +344,10 @@ final class SpeedCalibrator {
      * steady cruising, and always returns a single calibrated non-negative speed [0, 399].
      */
     int sampleAndGetCalibratedSpeed() {
-        if (!gpsRegistered && appCtx != null) {
+        long now = SystemClock.elapsedRealtime();
+        if (!gpsRegistered && appCtx != null && (now - lastGpsRegAttemptMs) >= GPS_REG_RETRY_MS) {
             startGps(appCtx);
         }
-        long now = SystemClock.elapsedRealtime();
         int raw = readRawVehicleSpeedKmh();
         if (raw < 0) {
             int hold = latestCalibratedKmh;

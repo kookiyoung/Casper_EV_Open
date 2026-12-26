@@ -16,6 +16,7 @@ import android.os.SystemClock;
 import android.util.Log;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -62,7 +63,9 @@ public class HudBridgeService extends Service {
     private static final long STOCK_TBT_MOVING_STALE_MS = 45000L;
     private static final long AA_SYS_LOST_GRACE_MS = 12000L;
     private static final long DEST_ARRIVE_HOLD_MS = 5000L;
-    private static final long VEH_POLL_MS = 200L;
+    private static final long VEH_POLL_MS = 100L;
+    private static final long AA_SYS_POLL_MS = 500L;
+    private static volatile Method sSysPropGet = null;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     static final class LiveSnapshot {
@@ -156,6 +159,8 @@ public class HudBridgeService extends Service {
     private volatile String aaEtaText = "";
     private volatile int aaTripMeters = 0;
     private volatile long aaSysLostSinceMs = 0L;
+    private volatile long lastSysAaPollMs = 0L;
+    private volatile boolean cachedSysAa = false;
     private volatile boolean lastSysAaConnected = false;
     private volatile long lastS9UsbEventMs = 0L;
     private volatile int aaReconnectAttempt = 0;
@@ -591,9 +596,12 @@ public class HudBridgeService extends Service {
 
     private static String getSysProp(String key) {
         try {
-            Object v = Class.forName("android.os.SystemProperties")
-                    .getMethod("get", String.class, String.class)
-                    .invoke(null, key, "");
+            Method m = sSysPropGet;
+            if (m == null) {
+                m = Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class);
+                sSysPropGet = m;
+            }
+            Object v = m.invoke(null, key, "");
             return v instanceof String ? ((String) v).trim() : "";
         } catch (Throwable ignored) {
             return "";
@@ -815,6 +823,10 @@ public class HudBridgeService extends Service {
                     aaDestArrivedAtMs = 0L;
                 }
                 aaTbtMs = live ? now : 0L;
+                if (live) {
+                    cachedSysAa = true;
+                    lastSysAaPollMs = now;
+                }
                 guidanceEnhancer.onAaTbtPacket(now, live, aaDir, aaDistM, aaTbtEv, aaTbtSide,
                         aaTbtExit, aaTbtAng, aaTbtRoad, aaTbtCode, destName, aaDestArrived);
                 if (guidanceEnhancer.consumeDestChanged()) {
@@ -854,6 +866,8 @@ public class HudBridgeService extends Service {
                 aaEtaText = "";
                 aaTripMeters = 0;
                 guidanceEnhancer.onAaEnded();
+                cachedSysAa = false;
+                lastSysAaPollMs = now;
                 triggerImmediateTick();
                 lastSysAaConnected = false;
                 Handler h = workerHandler;
@@ -936,7 +950,7 @@ public class HudBridgeService extends Service {
             registerReceiver(usbReceiver, uFilter);
         } catch (Throwable ignored) {
         }
-        workerThread = new HandlerThread("casper-hud-bridge", Process.THREAD_PRIORITY_BACKGROUND);
+        workerThread = new HandlerThread("casper-hud-bridge", Process.THREAD_PRIORITY_MORE_FAVORABLE);
         workerThread.start();
         workerHandler = new Handler(workerThread.getLooper());
         running = true;
@@ -997,15 +1011,18 @@ public class HudBridgeService extends Service {
                 return;
             }
             long delayMs = 500L;
+            long cycleStart = SystemClock.elapsedRealtime();
             try {
                 sender.loadConfig(false);
-                HudSender.Config cfg = sender.getConfigSnapshot();
+                HudSender.Config cfg = sender.getConfigRef();
                 if (!cfg.enabled) {
                     sender.getUsbHost().setHudModeEnabled(false);
                     stopSelf();
                     return;
                 } else {
-                    delayMs = runCycle(cfg);
+                    long targetPeriod = runCycle(cfg);
+                    long execMs = SystemClock.elapsedRealtime() - cycleStart;
+                    delayMs = Math.max(5L, targetPeriod - execMs);
                 }
             } catch (Throwable ignored) {
             }
@@ -1044,8 +1061,15 @@ public class HudBridgeService extends Service {
             pollVehicleHud();
         }
 
-        // 2.5) Observe Wireless AA connection transitions for bounded auto-reconnect
-        boolean sysAaNow = "1".equals(getSysProp("sys.evl.aa"));
+        // 2.5) Observe Wireless AA connection transitions for bounded auto-reconnect (throttled 2Hz)
+        boolean sysAaNow;
+        if ((now - lastSysAaPollMs) >= AA_SYS_POLL_MS) {
+            lastSysAaPollMs = now;
+            sysAaNow = "1".equals(getSysProp("sys.evl.aa"));
+            cachedSysAa = sysAaNow;
+        } else {
+            sysAaNow = cachedSysAa;
+        }
         if (sysAaNow) {
             aaSysLostSinceMs = 0L;
             if (aaReconnectScheduled || aaReconnectAttempt > 0) {

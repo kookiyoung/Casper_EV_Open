@@ -180,6 +180,10 @@ final class HudSender {
         return new File(appCtx.getFilesDir(), CONF_NAME);
     }
 
+    Config getConfigRef() {
+        return config;
+    }
+
     Config getConfigSnapshot() {
         return config.copy();
     }
@@ -485,53 +489,6 @@ final class HudSender {
     }
 
     static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
-                                     int camLimit, int camDistM, boolean camSection, String lanesJson) {
-        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                "NONE", false, false);
-    }
-
-    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
-                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
-                                     String turnSignal, boolean bcwLeft, boolean bcwRight) {
-        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, "NONE", 0, "NONE", 0);
-    }
-
-    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
-                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
-                                     String turnSignal, boolean bcwLeft, boolean bcwRight,
-                                     String nextDir, int nextDistM, String thirdDir, int thirdDistM) {
-        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
-                0, 0, 0, 0, "", 0);
-    }
-
-    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
-                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
-                                     String turnSignal, boolean bcwLeft, boolean bcwRight,
-                                     String nextDir, int nextDistM, String thirdDir, int thirdDistM,
-                                     int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode) {
-        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
-                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
-                0, true, false, 0, 20, true, false, false);
-    }
-
-    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
-                                     int camLimit, int camDistM, boolean camSection, String lanesJson,
-                                     String turnSignal, boolean bcwLeft, boolean bcwRight,
-                                     String nextDir, int nextDistM, String thirdDir, int thirdDistM,
-                                     int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode,
-                                     int remoteCfgVer, boolean hudMirrorH, boolean hudMirrorV, int hudDayNight,
-                                     int hudNightBrightPct, boolean hudTunnelFast, boolean hudDayHbm, boolean hudCamView) {
-        return buildTelemetryJson(seqVal, speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
-                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
-                remoteCfgVer, hudMirrorH, hudMirrorV, hudDayNight, hudNightBrightPct, hudTunnelFast, hudDayHbm, hudCamView,
-                false, 30, -1, -1, -1, false, false, 0, false, "", "", 0, "D");
-    }
-
-    static String buildTelemetryJson(long seqVal, int speedKmh, String dir, int distM,
                                      int camLimit, int camDistM, boolean camSection, String lanesJson,
                                      String turnSignal, boolean bcwLeft, boolean bcwRight,
                                      String nextDir, int nextDistM, String thirdDir, int thirdDistM,
@@ -638,8 +595,20 @@ final class HudSender {
         if (s == null || s.length() == 0) {
             return "";
         }
-        StringBuilder sb = new StringBuilder(s.length() + 8);
-        for (int i = 0; i < s.length(); i++) {
+        int len = s.length();
+        boolean needsEscape = false;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c == '\\' || c == '"' || c < 0x20) {
+                needsEscape = true;
+                break;
+            }
+        }
+        if (!needsEscape) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder(len + 8);
+        for (int i = 0; i < len; i++) {
             char c = s.charAt(i);
             switch (c) {
                 case '\\':
@@ -670,38 +639,6 @@ final class HudSender {
     }
 
     boolean sendTelemetry(int speedKmh, String dir, int distM,
-                          int camLimit, int camDistM, boolean camSection, String lanesJson) {
-        return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson, "NONE", false, false);
-    }
-
-    boolean sendTelemetry(int speedKmh, String dir, int distM,
-                          int camLimit, int camDistM, boolean camSection, String lanesJson,
-                          String turnSignal, boolean bcwLeft, boolean bcwRight) {
-        return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, "NONE", 0, "NONE", 0);
-    }
-
-    boolean sendTelemetry(int speedKmh, String dir, int distM,
-                          int camLimit, int camDistM, boolean camSection, String lanesJson,
-                          String turnSignal, boolean bcwLeft, boolean bcwRight,
-                          String nextDir, int nextDistM, String thirdDir, int thirdDistM) {
-        return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
-                0, 0, 0, 0, "", 0);
-    }
-
-    boolean sendTelemetry(int speedKmh, String dir, int distM,
-                          int camLimit, int camDistM, boolean camSection, String lanesJson,
-                          String turnSignal, boolean bcwLeft, boolean bcwRight,
-                          String nextDir, int nextDistM, String thirdDir, int thirdDistM,
-                          int tbtEv, int tbtSide, int tbtExit, int tbtAng, String tbtRoad, int tbtCode) {
-        return sendTelemetry(speedKmh, dir, distM, camLimit, camDistM, camSection, lanesJson,
-                turnSignal, bcwLeft, bcwRight, nextDir, nextDistM, thirdDir, thirdDistM,
-                tbtEv, tbtSide, tbtExit, tbtAng, tbtRoad, tbtCode,
-                -1, -1, -1, false, false, 0, false, "", "", 0, "D");
-    }
-
-    boolean sendTelemetry(int speedKmh, String dir, int distM,
                           int camLimit, int camDistM, boolean camSection, String lanesJson,
                           String turnSignal, boolean bcwLeft, boolean bcwRight,
                           String nextDir, int nextDistM, String thirdDir, int thirdDistM,
@@ -709,7 +646,6 @@ final class HudSender {
                           int evBattPct, int evRangeKm, int regenLv, boolean iPedal,
                           boolean sccOn, int sccSet, boolean lfaOn, String holdState,
                           String etaText, int remainDistM, String gear) {
-        loadConfig(false);
         if (!config.enabled || closed) {
             return false;
         }

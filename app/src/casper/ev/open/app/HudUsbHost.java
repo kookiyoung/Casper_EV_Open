@@ -287,7 +287,7 @@ final class HudUsbHost {
             synchronized (connLock) {
                 if (connection != null && !isCurrentConnectionMatchedLocked()) {
                     disconnectLocked();
-                    idMatchState = activeDevice != null ? ID_MATCH_MISMATCH : ID_MATCH_MISMATCH;
+                    idMatchState = ID_MATCH_MISMATCH;
                     selectedEndpointInfo = "송신 차단";
                     statusText = "스캔 ID 불일치 - 송신 차단됨";
                 }
@@ -316,6 +316,24 @@ final class HudUsbHost {
         return emptyCamAck;
     }
 
+    private static final int[] CRC16_TABLE = buildCrc16Table();
+
+    private static int[] buildCrc16Table() {
+        int[] tbl = new int[256];
+        for (int i = 0; i < 256; i++) {
+            int c = i << 8;
+            for (int bit = 0; bit < 8; bit++) {
+                if ((c & 0x8000) != 0) {
+                    c = ((c << 1) ^ 0x1021) & 0xFFFF;
+                } else {
+                    c = (c << 1) & 0xFFFF;
+                }
+            }
+            tbl[i] = c & 0xFFFF;
+        }
+        return tbl;
+    }
+
     /**
      * CRC-16/CCITT-FALSE: poly=0x1021, init=0xFFFF, MSB-first, no reflect, no final XOR.
      */
@@ -323,14 +341,7 @@ final class HudUsbHost {
         int crc = 0xFFFF;
         int end = offset + length;
         for (int i = offset; i < end; i++) {
-            crc ^= (data[i] & 0xFF) << 8;
-            for (int bit = 0; bit < 8; bit++) {
-                if ((crc & 0x8000) != 0) {
-                    crc = ((crc << 1) ^ 0x1021) & 0xFFFF;
-                } else {
-                    crc = (crc << 1) & 0xFFFF;
-                }
-            }
+            crc = ((crc << 8) ^ CRC16_TABLE[((crc >>> 8) ^ (data[i] & 0xFF)) & 0xFF]) & 0xFFFF;
         }
         return crc & 0xFFFF;
     }

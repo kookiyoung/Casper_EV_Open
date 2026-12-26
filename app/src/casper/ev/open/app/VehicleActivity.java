@@ -672,7 +672,7 @@ public class VehicleActivity extends Activity {
                             } else {
                                 SpeedCalibrator cal = SpeedCalibrator.get(VehicleActivity.this);
                                 int cached = cal.getLatestCalibratedKmh();
-                                if (cached >= 0 && cal.getLatestSpeedAgeMs() <= 40L) {
+                                if (cached >= 0 && cal.getLatestSpeedAgeMs() <= 60L) {
                                     spd = cached;
                                 } else {
                                     spd = cal.sampleAndGetCalibratedSpeed();
@@ -4450,7 +4450,7 @@ public class VehicleActivity extends Activity {
                     this.X.setBackgroundDrawable(J1(i != 1 ? f7 : k7, 0, 6));
                     this.X.setTextColor(i != 1 ? d7 : f7);
                 }
-                if (this.k != 1 || this.lastFastSpd < 0) {
+                if ((this.k != 0 && this.k != 1) || this.lastFastSpd < 0) {
                     this.W.setText(i2 >= 0 ? String.valueOf(i2) : "—");
                     this.v2.a(i2);
                 }
@@ -6506,12 +6506,18 @@ public class VehicleActivity extends Activity {
     void c2() {
         int i = 0;
         int c = A7 ? j0() ? 0 : 1 : AbstractC0024g.c("com.hkmc.micom.system", "com.hkmc.micom.ISystemService", 36, null, true, -1);
+        String v2 = v2(1);
         if (!A7) {
-            i = SpeedCalibrator.get(this).sampleAndGetCalibratedSpeed();
+            SpeedCalibrator cal = SpeedCalibrator.get(this);
+            int cached = cal.getLatestCalibratedKmh();
+            if (cached >= 0 && cal.getLatestSpeedAgeMs() <= 100L) {
+                i = cached;
+            } else {
+                i = cal.sampleAndGetCalibratedSpeed();
+            }
         } else if (j0()) {
             i = SpeedCalibrator.get(this).applyCalibration((int) x1(k0("drive-speed.txt"), 0.0d));
         }
-        String v2 = v2(1);
         long currentTimeMillis = System.currentTimeMillis();
         if (v2 != null && currentTimeMillis - this.U6 > 10000) {
             this.U6 = currentTimeMillis;

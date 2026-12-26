@@ -895,8 +895,63 @@ public final class Entry extends ModEntry {
         }
     }
 
+    static volatile Method sGetServiceMethod = null;
+    static final java.util.concurrent.ConcurrentHashMap<String, Object> sSvcCache = new java.util.concurrent.ConcurrentHashMap<String, Object>();
+    static volatile String cachedHudDumpFields = "";
+
     static Object w(String str) throws Exception {
-        return Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, str);
+        if (str == null) {
+            return null;
+        }
+        Object cached = sSvcCache.get(str);
+        if (cached != null) {
+            if (!(cached instanceof IBinder) || ((IBinder) cached).isBinderAlive()) {
+                return cached;
+            }
+            sSvcCache.remove(str);
+        }
+        Method m = sGetServiceMethod;
+        if (m == null) {
+            m = Class.forName("android.os.ServiceManager").getMethod("getService", String.class);
+            sGetServiceMethod = m;
+        }
+        Object svc = m.invoke(null, str);
+        if (svc != null) {
+            sSvcCache.put(str, svc);
+        }
+        return svc;
+    }
+
+    private static String extractHudDumpFields(String dump) {
+        if (dump == null || dump.length() == 0) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(256);
+        int start = 0;
+        int len = dump.length();
+        while (start < len) {
+            int nl = dump.indexOf('\n', start);
+            int end = nl < 0 ? len : nl;
+            if (dump.regionMatches(start, "spdLimit=", 0, 9)
+                    || dump.regionMatches(start, "warnZone=", 0, 9)
+                    || dump.regionMatches(start, "overspeed=", 0, 10)
+                    || dump.regionMatches(start, "mDisplaySoc=", 0, 12)
+                    || dump.regionMatches(start, "range=", 0, 6)
+                    || dump.regionMatches(start, "mRegen", 0, 6)
+                    || dump.regionMatches(start, "regen", 0, 5)
+                    || dump.regionMatches(start, "iPedal", 0, 6)
+                    || dump.regionMatches(start, "scc", 0, 3)
+                    || dump.regionMatches(start, "lfa", 0, 3)
+                    || dump.regionMatches(start, "autoHold", 0, 8)
+                    || dump.regionMatches(start, "avh", 0, 3)) {
+                out.append(dump, start, end).append('\n');
+            }
+            if (nl < 0) {
+                break;
+            }
+            start = nl + 1;
+        }
+        return out.toString();
     }
 
     static String x() throws Exception {
@@ -1006,7 +1061,9 @@ public final class Entry extends ModEntry {
                             sb2.append((CharSequence) sb3);
                         }
                     }
-                    I = sb2.toString();
+                    String fullDump = sb2.toString();
+                    cachedHudDumpFields = extractHudDumpFields(fullDump);
+                    I = fullDump;
                     J = System.currentTimeMillis();
                 } catch (Throwable unused) {
                 } finally {
@@ -1364,31 +1421,9 @@ public final class Entry extends ModEntry {
         }
         long currentTimeMillis = System.currentTimeMillis();
         String str = I;
-        if (str != null) {
-            int start = 0;
-            int len = str.length();
-            while (start < len) {
-                int nl = str.indexOf('\n', start);
-                int end = nl < 0 ? len : nl;
-                if (str.regionMatches(start, "spdLimit=", 0, 9)
-                        || str.regionMatches(start, "warnZone=", 0, 9)
-                        || str.regionMatches(start, "overspeed=", 0, 10)
-                        || str.regionMatches(start, "mDisplaySoc=", 0, 12)
-                        || str.regionMatches(start, "range=", 0, 6)
-                        || str.regionMatches(start, "mRegen", 0, 6)
-                        || str.regionMatches(start, "regen", 0, 5)
-                        || str.regionMatches(start, "iPedal", 0, 6)
-                        || str.regionMatches(start, "scc", 0, 3)
-                        || str.regionMatches(start, "lfa", 0, 3)
-                        || str.regionMatches(start, "autoHold", 0, 8)
-                        || str.regionMatches(start, "avh", 0, 3)) {
-                    sb.append(str, start, end).append('\n');
-                }
-                if (nl < 0) {
-                    break;
-                }
-                start = nl + 1;
-            }
+        String hudFields = cachedHudDumpFields;
+        if (hudFields != null && hudFields.length() > 0) {
+            sb.append(hudFields);
         }
         if ((str == null || currentTimeMillis - J >= 4000L) && !dumpRunning) {
             triggerAsyncDump();
